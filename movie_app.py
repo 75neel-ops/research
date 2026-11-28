@@ -803,3 +803,294 @@ st.caption(
     "Viewing-provider availability is supplied by TMDb, may change, and "
     "should be verified on the provider's own website."
 )
+
+
+# ---------------------------------------------------------------------
+# Film Archive Finder
+# Paste this block at the end of movie_app.py
+# ---------------------------------------------------------------------
+
+from urllib.parse import quote as url_quote
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def film_archive_search_internet_archive(query, limit=10):
+    """Search Internet Archive's public metadata API for film items."""
+    response = requests.get(
+        "https://archive.org/advancedsearch.php",
+        params=[
+            ("q", f"({query}) AND mediatype:movies"),
+            ("fl[]", "identifier"),
+            ("fl[]", "title"),
+            ("fl[]", "date"),
+            ("fl[]", "creator"),
+            ("rows", str(limit)),
+            ("page", "1"),
+            ("output", "json"),
+            ("sort[]", "score desc"),
+        ],
+        headers={"User-Agent": "MovieResearchApp/1.0"},
+        timeout=40,
+    )
+    response.raise_for_status()
+
+    documents = response.json().get("response", {}).get("docs", [])
+    results = []
+
+    for item in documents:
+        identifier = item.get("identifier", "")
+        if not identifier:
+            continue
+
+        title = item.get("title", "Untitled film record")
+        creator = item.get("creator", "")
+
+        if isinstance(title, list):
+            title = "; ".join(str(value) for value in title)
+        if isinstance(creator, list):
+            creator = ", ".join(str(value) for value in creator)
+
+        results.append({
+            "Film / record title": title,
+            "Date": item.get("date", ""),
+            "Creator": creator,
+            "Archive": "Internet Archive",
+            "Record link": f"https://archive.org/details/{identifier}",
+            "Result type": "API catalogue result; playback not verified",
+        })
+
+    return results
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def film_archive_search_loc(query, limit=10):
+    """Search the Library of Congress public catalogue API."""
+    response = requests.get(
+        "https://www.loc.gov/search/",
+        params={
+            "fo": "json",
+            "q": f"{query} film video",
+            "c": limit,
+        },
+        headers={"User-Agent": "MovieResearchApp/1.0"},
+        timeout=40,
+    )
+    response.raise_for_status()
+
+    results = []
+
+    for item in response.json().get("results", []):
+        title = item.get("title", "")
+        record_url = item.get("url", "")
+
+        if not title or not record_url:
+            continue
+
+        results.append({
+            "Film / record title": title,
+            "Date": item.get("date", ""),
+            "Creator": "",
+            "Archive": "Library of Congress",
+            "Record link": record_url,
+            "Result type": "API catalogue result; playback not verified",
+        })
+
+    return results
+
+
+def film_archive_official_links(query):
+    """Provide official archive/catalogue links; these are not API results."""
+    encoded = url_quote(query.strip(), safe="")
+    google_query = lambda domain: (
+        "https://www.google.com/search?q="
+        + url_quote(f'site:{domain} "{query}" film', safe="")
+    )
+
+    return [
+        {
+            "Archive": "National Film Archive of India (NFDC-NFAI)",
+            "Country": "India",
+            "Official site": "https://nfai.nfdcindia.com/",
+            "Search link": google_query("nfai.nfdcindia.com"),
+            "Access note": (
+                "Official archive site. The app does not search its catalogue directly."
+            ),
+        },
+        {
+            "Archive": "Library of Congress — Film and Video",
+            "Country": "United States",
+            "Official site": "https://www.loc.gov/film-and-videos/",
+            "Search link": google_query("loc.gov"),
+            "Access note": (
+                "The app also searches the Library of Congress public API above."
+            ),
+        },
+        {
+            "Archive": "BFI National Archive",
+            "Country": "United Kingdom",
+            "Official site": "https://www.bfi.org.uk/bfi-national-archive",
+            "Search link": google_query("bfi.org.uk"),
+            "Access note": (
+                "Official archive information. The app does not search BFI records directly."
+            ),
+        },
+        {
+            "Archive": "National Film and Sound Archive of Australia",
+            "Country": "Australia",
+            "Official site": "https://www.nfsa.gov.au/collection",
+            "Search link": google_query("nfsa.gov.au"),
+            "Access note": (
+                "Official collection site. Search and viewing access vary by item."
+            ),
+        },
+        {
+            "Archive": "Institut national de l'audiovisuel (INA)",
+            "Country": "France",
+            "Official site": "https://www.ina.fr/",
+            "Search link": google_query("ina.fr"),
+            "Access note": (
+                "Official audiovisual archive site; some viewing may be restricted."
+            ),
+        },
+        {
+            "Archive": "EYE Filmmuseum",
+            "Country": "Netherlands",
+            "Official site": "https://www.eyefilm.nl/en/collection",
+            "Search link": google_query("eyefilm.nl"),
+            "Access note": (
+                "Official collection site. A catalogue record may not mean online playback."
+            ),
+        },
+        {
+            "Archive": "FIAF — International Federation of Film Archives",
+            "Country": "International directory",
+            "Official site": "https://www.fiafnet.org/",
+            "Search link": "https://www.fiafnet.org/pages/Resources/Catalogues.html",
+            "Access note": (
+                "Use FIAF's resources to identify member archives; it is not a global streaming service."
+            ),
+        },
+        {
+            "Archive": "National Archives Catalog (NARA)",
+            "Country": "United States",
+            "Official site": "https://catalog.archives.gov/",
+            "Search link": (
+                "https://catalog.archives.gov/search?"
+                f"query={encoded}"
+            ),
+            "Access note": (
+                "Archive catalogue; some material requires a request or onsite access."
+            ),
+        },
+    ]
+
+
+st.divider()
+st.header("🗄️ Film Archive Finder")
+st.write(
+    "Look for archive catalogue records by film title, filmmaker, person, "
+    "event, place, or topic."
+)
+
+st.caption(
+    "Direct API searches currently cover Internet Archive and the Library "
+    "of Congress. Other links open official archive sites or targeted web "
+    "searches; they are not results from those archives' databases."
+)
+
+with st.form("film_archive_finder_form"):
+    archive_query = st.text_input(
+        "Film title, person, event, place, or topic",
+        key="film_archive_finder_query",
+        placeholder="For example: Satyajit Ray, Partition of India, or 1940s newsreels",
+    )
+
+    archive_limit = st.slider(
+        "Maximum results from each searchable catalogue",
+        min_value=5,
+        max_value=25,
+        value=10,
+        key="film_archive_finder_limit",
+    )
+
+    archive_submitted = st.form_submit_button(
+        "Search film archives",
+        type="primary",
+    )
+
+if archive_submitted:
+    if not archive_query.strip():
+        st.error("Enter a film title, person, event, place, or topic.")
+    else:
+        archive_results = []
+
+        try:
+            with st.spinner("Searching Internet Archive..."):
+                archive_results.extend(
+                    film_archive_search_internet_archive(
+                        archive_query,
+                        int(archive_limit),
+                    )
+                )
+        except Exception as exc:
+            st.warning(f"Internet Archive search failed: {exc}")
+
+        try:
+            with st.spinner("Searching Library of Congress..."):
+                archive_results.extend(
+                    film_archive_search_loc(
+                        archive_query,
+                        int(archive_limit),
+                    )
+                )
+        except Exception as exc:
+            st.warning(f"Library of Congress search failed: {exc}")
+
+        st.session_state["film_archive_finder_results"] = archive_results
+        st.session_state["film_archive_finder_query_saved"] = archive_query
+
+finder_results = st.session_state.get(
+    "film_archive_finder_results",
+    [],
+)
+finder_query = st.session_state.get(
+    "film_archive_finder_query_saved",
+    "",
+)
+
+if finder_results:
+    st.subheader(f"Direct catalogue results: {len(finder_results)}")
+
+    st.dataframe(
+        finder_results,
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            "Record link": st.column_config.LinkColumn("Record link"),
+        },
+    )
+else:
+    st.info(
+        "No direct archive results are currently loaded. Search above; "
+        "the official archive links below are still available."
+    )
+
+if finder_query.strip():
+    st.subheader("Official archive and catalogue links")
+    link_rows = film_archive_official_links(finder_query)
+
+    st.dataframe(
+        link_rows,
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            "Official site": st.column_config.LinkColumn("Official site"),
+            "Search link": st.column_config.LinkColumn("Search link"),
+        },
+    )
+
+st.caption(
+    "A catalogue result identifies a record or holding; it does not confirm "
+    "that the film is digitized, playable online, or free to access. Contact "
+    "the archive for rights, viewing, and reproduction information."
+)
