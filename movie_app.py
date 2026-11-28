@@ -176,6 +176,19 @@ def get_movie_watch_providers(movie_id, api_key):
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def get_movie_videos(movie_id, api_key):
+    @st.cache_data(ttl=3600, show_spinner=False)
+def get_movie_images(movie_id, api_key):
+    # Ask TMDb for posters in the languages it lists, plus language-neutral posters.
+    languages = get_tmdb_languages(api_key)
+    language_codes = sorted(languages.keys())
+    language_codes.append("null")
+
+    return tmdb_get(
+        f"movie/{movie_id}/images",
+        {
+            "include_image_language": ",".join(language_codes),
+        },
+    )
     return tmdb_get(f"movie/{movie_id}/videos")
 
 
