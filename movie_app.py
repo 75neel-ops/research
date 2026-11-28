@@ -176,7 +176,9 @@ def get_movie_watch_providers(movie_id, api_key):
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def get_movie_videos(movie_id, api_key):
-    @st.cache_data(ttl=3600, show_spinner=False)
+    return tmdb_get(f"movie/{movie_id}/videos")
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def get_movie_images(movie_id, api_key):
     languages = get_tmdb_languages(api_key)
@@ -189,7 +191,6 @@ def get_movie_images(movie_id, api_key):
             "include_image_language": ",".join(language_codes),
         },
     )
-    return tmdb_get(f"movie/{movie_id}/videos")
 
 
 @st.cache_data(ttl=86400, show_spinner=False)
