@@ -1,4 +1,5 @@
 import os
+import re
 from urllib.parse import quote
 
 import requests
@@ -6,7 +7,7 @@ import streamlit as st
 
 
 # ---------------------------------------------------------------------
-# Configuration
+# App setup
 # ---------------------------------------------------------------------
 
 st.set_page_config(
@@ -17,11 +18,8 @@ st.set_page_config(
 
 TMDB_BASE = "https://api.themoviedb.org/3"
 TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
-HEADERS = {
-    "User-Agent": "MovieResearchApp/1.0 (Streamlit)"
-}
+HEADERS = {"User-Agent": "MovieResearchApp/1.0"}
 
-# TMDb region codes used for country-specific provider searches.
 COUNTRIES = {
     "India": "IN",
     "United States": "US",
@@ -36,7 +34,6 @@ COUNTRIES = {
     "Vietnam": "VN",
     "Japan": "JP",
     "South Korea": "KR",
-    "China": "CN",
     "France": "FR",
     "Germany": "DE",
     "Italy": "IT",
@@ -54,11 +51,10 @@ COUNTRIES = {
 
 
 # ---------------------------------------------------------------------
-# Secrets and API helpers
+# Secrets
 # ---------------------------------------------------------------------
 
 def get_secret(name):
-    """Read a Streamlit secret or an environment variable."""
     try:
         value = st.secrets.get(name, "")
     except Exception:
@@ -71,14 +67,18 @@ TMDB_API_KEY = get_secret("TMDB_API_KEY")
 
 if not TMDB_API_KEY:
     st.error(
-        "TMDB_API_KEY is missing. Add it in this app's "
-        "Streamlit → Manage app → Settings → Secrets."
+        "TMDB_API_KEY is missing. Add it in this Movie Research app's "
+        "Manage app → Settings → Secrets."
     )
     st.stop()
 
 
+# ---------------------------------------------------------------------
+# TMDb helpers
+# ---------------------------------------------------------------------
+
 def tmdb_get(endpoint, params=None):
-    """Call TMDb without displaying the API key in error messages."""
+    """Call TMDb without exposing the API key in errors."""
     request_params = dict(params or {})
     request_params["api_key"] = TMDB_API_KEY
 
@@ -87,16 +87,15 @@ def tmdb_get(endpoint, params=None):
             f"{TMDB_BASE}/{endpoint.lstrip('/')}",
             params=request_params,
             headers=HEADERS,
-            timeout=30,
+            timeout=35,
         )
     except requests.RequestException as exc:
         raise RuntimeError("Could not connect to TMDb.") from exc
 
     if not response.ok:
-        # Do not show response.url; it contains the API key.
         raise RuntimeError(
             f"TMDb returned HTTP {response.status_code}. "
-            "Check that your API key is valid and try again later."
+            "Check the API key or try again later."
         )
 
     try:
@@ -119,7 +118,6 @@ def get_tmdb_languages(api_key):
 
         return languages
     except Exception:
-        # Common language fallback if the language endpoint is unavailable.
         return {
             "en": "English",
             "hi": "Hindi",
@@ -148,57 +146,55 @@ def get_tmdb_languages(api_key):
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def search_tmdb_movies(query, api_key):
-    return tmdb_get(
+def search_tmdb_movies(query):
+    data = tmdb_get(
         "search/movie",
         {
             "query": query,
             "include_adult": "false",
             "page": 1,
         },
-    ).get("results", [])
+    )
+    return data.get("results", [])
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def get_movie_details(movie_id, api_key):
+def get_movie_details(movie_id):
     return tmdb_get(f"movie/{movie_id}")
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def get_movie_credits(movie_id, api_key):
+def get_movie_credits(movie_id):
     return tmdb_get(f"movie/{movie_id}/credits")
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def get_movie_watch_providers(movie_id, api_key):
+def get_movie_watch_providers(movie_id):
     return tmdb_get(f"movie/{movie_id}/watch/providers")
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def get_movie_videos(movie_id, api_key):
+def get_movie_videos(movie_id):
     return tmdb_get(f"movie/{movie_id}/videos")
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def get_movie_images(movie_id, api_key):
-    languages = get_tmdb_languages(api_key)
-    language_codes = sorted(languages.keys())
-    language_codes.append("null")
+def get_movie_images(movie_id, original_language):
+    """Fetch TMDb posters in English, original language, or no language."""
+    languages = ["en", "null"]
+
+    if original_language and original_language not in languages:
+        languages.insert(1, original_language)
 
     return tmdb_get(
         f"movie/{movie_id}/images",
-        {
-            "include_image_language": ",".join(language_codes),
-        },
+        {"include_image_language": ",".join(languages)},
     )
 
 
 @st.cache_data(ttl=86400, show_spinner=False)
-def search_wikidata_awards(tmdb_id):
-    """
-    Look for award items associated with this TMDb movie ID in Wikidata.
-    This is supplementary and incomplete, not an authoritative awards record.
-    """
+def get_wikidata_awards(tmdb_id):
+    """Supplementary Wikidata lookup; award coverage is incomplete."""
     query = f"""
     SELECT DISTINCT ?awardLabel WHERE {{
       ?film wdt:P4947 "{int(tmdb_id)}".
@@ -215,7 +211,7 @@ def search_wikidata_awards(tmdb_id):
             "https://query.wikidata.org/sparql",
             params={"query": query, "format": "json"},
             headers={
-                "User-Agent": "MovieResearchApp/1.0 (research tool)",
+                "User-Agent": "MovieResearchApp/1.0",
                 "Accept": "application/sparql-results+json",
             },
             timeout=25,
@@ -224,9 +220,9 @@ def search_wikidata_awards(tmdb_id):
         if not response.ok:
             return []
 
-        data = response.json()
         bindings = (
-            data.get("results", {})
+            response.json()
+            .get("results", {})
             .get("bindings", [])
         )
 
@@ -243,36 +239,32 @@ def search_wikidata_awards(tmdb_id):
 
 
 # ---------------------------------------------------------------------
-# Archive search helpers
+# Film archive API searches
 # ---------------------------------------------------------------------
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def search_internet_archive_films(query, limit):
-    params = [
-        ("q", f"({query}) AND mediatype:movies"),
-        ("fl[]", "identifier"),
-        ("fl[]", "title"),
-        ("fl[]", "date"),
-        ("fl[]", "creator"),
-        ("fl[]", "description"),
-        ("rows", str(limit)),
-        ("page", "1"),
-        ("output", "json"),
-        ("sort[]", "score desc"),
-    ]
+    """Internet Archive search. This does not require a Europeana API key."""
+    response = requests.get(
+        "https://archive.org/advancedsearch.php",
+        params=[
+            ("q", f"({query}) AND mediatype:movies"),
+            ("fl[]", "identifier"),
+            ("fl[]", "title"),
+            ("fl[]", "date"),
+            ("fl[]", "creator"),
+            ("fl[]", "description"),
+            ("rows", str(limit)),
+            ("page", "1"),
+            ("output", "json"),
+            ("sort[]", "score desc"),
+        ],
+        headers=HEADERS,
+        timeout=45,
+    )
+    response.raise_for_status()
 
-    try:
-        response = requests.get(
-            "https://archive.org/advancedsearch.php",
-            params=params,
-            headers=HEADERS,
-            timeout=35,
-        )
-        response.raise_for_status()
-        documents = response.json().get("response", {}).get("docs", [])
-    except Exception:
-        return []
-
+    documents = response.json().get("response", {}).get("docs", [])
     results = []
 
     for item in documents:
@@ -285,11 +277,11 @@ def search_internet_archive_films(query, limit):
         description = item.get("description", "")
 
         if isinstance(title, list):
-            title = "; ".join(str(x) for x in title)
+            title = "; ".join(str(value) for value in title)
         if isinstance(creator, list):
-            creator = ", ".join(str(x) for x in creator)
+            creator = ", ".join(str(value) for value in creator)
         if isinstance(description, list):
-            description = " ".join(str(x) for x in description)
+            description = " ".join(str(value) for value in description)
 
         results.append({
             "title": title or "Untitled archive record",
@@ -300,7 +292,7 @@ def search_internet_archive_films(query, limit):
             "source": "Internet Archive",
             "access_note": (
                 "Archive item page found. Check its rights statement and "
-                "available playback options."
+                "playback options on the item page."
             ),
         })
 
@@ -308,70 +300,114 @@ def search_internet_archive_films(query, limit):
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def search_europeana_films(query, limit, api_key):
-    if not api_key:
-        return []
-
-    try:
-        response = requests.get(
-            "https://api.europeana.eu/record/v2/search.json",
-            params={
-                "wskey": api_key,
-                "query": query,
-                "qf": "TYPE:VIDEO",
-                "media": "true",
-                "rows": limit,
-                "profile": "rich",
-            },
-            headers=HEADERS,
-            timeout=35,
-        )
-        response.raise_for_status()
-        items = response.json().get("items", [])
-    except Exception:
-        return []
-
-    def value_as_text(value):
-        if isinstance(value, str):
-            return value
-        if isinstance(value, list):
-            return "; ".join(value_as_text(x) for x in value if x)
-        if isinstance(value, dict):
-            parts = []
-            for item in value.values():
-                if isinstance(item, list):
-                    parts.extend(str(x) for x in item if x)
-                elif item:
-                    parts.append(str(item))
-            return "; ".join(parts)
-        return ""
+def search_library_of_congress_films(query, limit):
+    response = requests.get(
+        "https://www.loc.gov/search/",
+        params={
+            "fo": "json",
+            "q": f"{query} film video",
+            "c": limit,
+        },
+        headers=HEADERS,
+        timeout=40,
+    )
+    response.raise_for_status()
 
     results = []
 
+    for item in response.json().get("results", []):
+        title = item.get("title", "")
+        record_url = item.get("url", "")
+
+        if not title or not record_url:
+            continue
+
+        descriptions = item.get("description") or []
+        if isinstance(descriptions, str):
+            descriptions = [descriptions]
+
+        results.append({
+            "title": title,
+            "date": item.get("date", ""),
+            "creator": "",
+            "description": " ".join(str(value) for value in descriptions),
+            "record_url": record_url,
+            "source": "Library of Congress",
+            "access_note": (
+                "Library catalogue result. The record does not guarantee "
+                "that the film is playable online."
+            ),
+        })
+
+    return results
+
+
+def europeana_text(value):
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return "; ".join(europeana_text(item) for item in value if item)
+    if isinstance(value, dict):
+        parts = []
+        for item in value.values():
+            if isinstance(item, list):
+                parts.extend(str(part) for part in item if part)
+            elif item:
+                parts.append(str(item))
+        return "; ".join(parts)
+    return ""
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def search_europeana_films(query, limit, api_key):
+    """Optional Europeana video search; unrelated record types are filtered."""
+    if not api_key:
+        return []
+
+    response = requests.get(
+        "https://api.europeana.eu/record/v2/search.json",
+        params={
+            "wskey": api_key,
+            "query": query,
+            "qf": "TYPE:VIDEO",
+            "media": "true",
+            "rows": limit,
+            "profile": "rich",
+        },
+        headers=HEADERS,
+        timeout=45,
+    )
+    response.raise_for_status()
+
+    items = response.json().get("items", [])
+    results = []
+
     for item in items:
-        # Keep video records only when the API supplies a media type.
-        media_type = str(item.get("type", "")).strip().upper()
+        media_type = str(item.get("type", "")).upper()
         if media_type and media_type != "VIDEO":
             continue
 
         record_url = (
-            value_as_text(item.get("edmIsShownAt"))
+            europeana_text(item.get("edmIsShownAt"))
             or item.get("guid", "")
         )
-        digital_url = value_as_text(item.get("edmIsShownBy"))
-        provider = value_as_text(item.get("dataProvider"))
+        digital_url = europeana_text(item.get("edmIsShownBy"))
+        provider = europeana_text(item.get("dataProvider"))
 
         results.append({
-            "title": value_as_text(item.get("title")) or "Untitled video record",
-            "date": value_as_text(item.get("year")),
-            "creator": value_as_text(item.get("dcCreator")),
-            "description": value_as_text(item.get("dcDescription")),
+            "title": (
+                europeana_text(item.get("title"))
+                or "Untitled video record"
+            ),
+            "date": europeana_text(item.get("year")),
+            "creator": europeana_text(item.get("dcCreator")),
+            "description": europeana_text(item.get("dcDescription")),
             "record_url": record_url,
             "digital_url": digital_url,
             "source": f"Europeana — {provider}" if provider else "Europeana",
             "access_note": (
-                "Europeana video record. The listed media link, if any, "
-                "has not been verified and may have access restrictions."
+                "Europeana video record. A listed media link is not verified "
+                "and may have access restrictions."
             ),
         })
 
@@ -379,7 +415,7 @@ def search_europeana_films(query, limit, api_key):
 
 
 # ---------------------------------------------------------------------
-# Film presentation helpers
+# Display helpers
 # ---------------------------------------------------------------------
 
 def format_money(amount):
@@ -394,7 +430,7 @@ def format_money(amount):
     return f"${amount:,.0f} USD (TMDb figure)"
 
 
-def names_from_credit(credits, jobs):
+def names_for_jobs(credits, jobs):
     names = []
 
     for person in credits.get("crew", []):
@@ -405,11 +441,8 @@ def names_from_credit(credits, jobs):
     return names
 
 
-def display_watch_providers(provider_data, region_code, country_name):
-    region = (
-        provider_data.get("results", {})
-        .get(region_code)
-    )
+def show_watch_providers(provider_data, region_code, country_name):
+    region = provider_data.get("results", {}).get(region_code)
 
     st.markdown(f"#### Viewing options reported for {country_name}")
 
@@ -434,58 +467,161 @@ def display_watch_providers(provider_data, region_code, country_name):
         ("buy", "Buy"),
     ]
 
-    found = False
+    found_category = False
 
-    for api_name, label in categories:
-        providers = region.get(api_name, [])
-        if not providers:
-            continue
-
-        found = True
-        names = []
-
-        for provider in providers:
-            name = provider.get("provider_name")
-            if name:
-                names.append(name)
+    for key, label in categories:
+        providers = region.get(key, [])
+        names = [
+            provider.get("provider_name")
+            for provider in providers
+            if provider.get("provider_name")
+        ]
 
         if names:
+            found_category = True
             st.write(f"**{label}:** {', '.join(names)}")
 
-    if not found:
+    if not found_category:
         st.info(
-            "A regional provider record exists, but TMDb did not return "
-            "specific viewing categories."
+            "TMDb returned a regional provider entry but no specific "
+            "viewing categories."
         )
 
     st.caption(
-        "Provider information is supplied by TMDb and may change. Check the "
-        "provider directly; availability can depend on your location and account."
+        "Provider information comes from TMDb and may change. Confirm "
+        "availability on the provider's own website."
     )
 
 
-def show_movie_details(movie, selected_country):
+def show_movie_posters(images):
+    posters = images.get("posters", [])
+
+    with st.expander(f"View posters listed by TMDb ({len(posters)})"):
+        if not posters:
+            st.info("TMDb does not list posters for this film.")
+            return
+
+        columns = st.columns(4)
+
+        for index, poster in enumerate(posters):
+            poster_path = poster.get("file_path")
+            if not poster_path:
+                continue
+
+            language = poster.get("iso_639_1") or "Language not listed"
+            image_url = f"{TMDB_IMAGE_BASE}{poster_path}"
+
+            with columns[index % 4]:
+                st.image(
+                    image_url,
+                    caption=f"Poster language: {language}",
+                    use_container_width=True,
+                )
+
+    st.caption(
+        "These are the posters TMDb lists for this film, not necessarily "
+        "every poster ever produced."
+    )
+
+
+def show_archive_results(title):
+    st.markdown("#### Archive and library records")
+    st.caption(
+        "These are catalogue searches. A record does not prove the film is "
+        "digitized, playable online, or free to access."
+    )
+
+    all_results = []
+
+    try:
+        all_results.extend(search_internet_archive_films(title, 8))
+    except Exception as exc:
+        st.warning(f"Internet Archive search failed: {exc}")
+
+    try:
+        all_results.extend(search_library_of_congress_films(title, 8))
+    except Exception as exc:
+        st.warning(f"Library of Congress search failed: {exc}")
+
+    europeana_key = get_secret("EUROPEANA_API_KEY")
+
+    if europeana_key:
+        try:
+            all_results.extend(
+                search_europeana_films(title, 8, europeana_key)
+            )
+        except Exception:
+            st.warning(
+                "Europeana search failed. Check the Europeana key in this "
+                "Movie Research app's Streamlit Secrets."
+            )
+
+    if not all_results:
+        st.info(
+            "No matching archive records were returned. This does not mean "
+            "the film is absent from archives."
+        )
+        return
+
+    for item in all_results:
+        st.markdown(
+            f"**{item.get('title', 'Untitled record')}** "
+            f"({item.get('date') or 'date not listed'}) — "
+            f"{item.get('source', 'Archive')}"
+        )
+
+        if item.get("record_url"):
+            st.markdown(f"[Open catalogue record]({item['record_url']})")
+
+        if item.get("digital_url"):
+            st.markdown(
+                f"[Open listed digital item]({item['digital_url']})"
+            )
+
+        if item.get("creator"):
+            st.caption(f"Creator: {item['creator']}")
+
+        if item.get("description"):
+            st.write(item["description"])
+
+        if item.get("access_note"):
+            st.caption(item["access_note"])
+
+        st.divider()
+
+
+def show_movie_details(movie, country_code):
     movie_id = movie.get("id")
+
     if not movie_id:
         st.error("This search result does not have a TMDb movie ID.")
         return
 
     try:
-        details = get_movie_details(movie_id, TMDB_API_KEY)
-        credits = get_movie_credits(movie_id, TMDB_API_KEY)
-        providers = get_movie_watch_providers(movie_id, TMDB_API_KEY)
-        videos = get_movie_videos(movie_id, TMDB_API_KEY)
-        images = get_movie_images(movie_id, TMDB_API_KEY)
+        details = get_movie_details(movie_id)
+        credits = get_movie_credits(movie_id)
+        providers = get_movie_watch_providers(movie_id)
+        videos = get_movie_videos(movie_id)
+        images = get_movie_images(
+            movie_id,
+            details.get("original_language", ""),
+        )
     except Exception as exc:
-        st.error(f"Could not load TMDb details: {exc}")
+        st.error(f"Could not load movie details: {exc}")
         return
 
     title = details.get("title") or movie.get("title") or "Untitled"
-    original_title = details.get("original_title", "")
-    overview = details.get("overview") or "No synopsis supplied by TMDb."
+    overview = details.get("overview") or "TMDb does not provide a synopsis."
     release_date = details.get("release_date") or "Not reported"
     runtime = details.get("runtime")
     runtime_text = f"{runtime} minutes" if runtime else "Not reported"
+
+    genres = ", ".join(
+        item.get("name", "")
+        for item in details.get("genres", [])
+        if item.get("name")
+    ) or "Not reported"
+
     countries = ", ".join(
         item.get("name", "")
         for item in details.get("production_countries", [])
@@ -498,27 +634,18 @@ def show_movie_details(movie, selected_country):
         if item.get("english_name") or item.get("name")
     ) or "Not reported"
 
-    genres = ", ".join(
+    companies = ", ".join(
         item.get("name", "")
-        for item in details.get("genres", [])
+        for item in details.get("production_companies", [])
         if item.get("name")
-    ) or "Not reported"
-
-    production_companies = ", ".join(
-        company.get("name", "")
-        for company in details.get("production_companies", [])
-        if company.get("name")
     ) or "Not reported by TMDb"
 
-    directors = names_from_credit(credits, {"Director"})
-    producers = names_from_credit(
+    directors = names_for_jobs(credits, {"Director"})
+    producers = names_for_jobs(
         credits,
         {"Producer", "Executive Producer", "Co-Producer"},
     )
-    writers = names_from_credit(
-        credits,
-        {"Writer", "Screenplay", "Story"},
-    )
+    writers = names_for_jobs(credits, {"Writer", "Screenplay", "Story"})
 
     cast = [
         person.get("name")
@@ -526,41 +653,24 @@ def show_movie_details(movie, selected_country):
         if person.get("name")
     ]
 
-   posters = images.get("posters", [])
-
-with st.expander(f"View all posters listed by TMDb ({len(posters)})"):
-    if posters:
-        columns = st.columns(4)
-
-        for index, poster in enumerate(posters):
-            poster_path = poster.get("file_path")
-            if not poster_path:
-                continue
-
-            language_code = poster.get("iso_639_1") or "Language not listed"
-            poster_url = f"{TMDB_IMAGE_BASE}{poster_path}"
-
-            with columns[index % 4]:
-                st.image(
-                    poster_url,
-                    caption=f"Poster language: {language_code}",
-                    use_container_width=True,
-                )
-    else:
-        st.info("TMDb does not list posters for this film.")
+    poster_path = details.get("poster_path")
+    if poster_path:
+        st.image(
+            f"{TMDB_IMAGE_BASE}{poster_path}",
+            width=220,
+            caption="Main poster listed by TMDb",
+        )
 
     st.markdown(f"## {title}")
 
+    original_title = details.get("original_title", "")
     if original_title and original_title != title:
         st.caption(f"Original title: {original_title}")
 
-    if details.get("homepage"):
-        st.markdown(f"[Official film website]({details['homepage']})")
+    st.write(overview)
 
     tmdb_url = f"https://www.themoviedb.org/movie/{movie_id}"
-    st.markdown(f"[Open TMDb film page]({tmdb_url})")
-
-    st.write(overview)
+    st.markdown(f"[Open this film's TMDb page]({tmdb_url})")
 
     left, right = st.columns(2)
 
@@ -568,13 +678,8 @@ with st.expander(f"View all posters listed by TMDb ({len(posters)})"):
         st.write(f"**Release date:** {release_date}")
         st.write(f"**Runtime:** {runtime_text}")
         st.write(f"**Genres:** {genres}")
-        st.write(f"**Production countries:** {countries}")
-        st.write(f"**Spoken languages:** {languages}")
-
-    with right:
-        st.write(f"**Budget:** {format_money(details.get('budget'))}")
-        st.write(f"**Worldwide box office:** {format_money(details.get('revenue'))}")
-        st.write(f"**Production companies/banner:** {production_companies}")
+        st.write(f"**Countries:** {countries}")
+        st.write(f"**Languages:** {languages}")
         st.write(
             f"**Director(s):** "
             f"{', '.join(directors) if directors else 'Not reported by TMDb'}"
@@ -588,33 +693,42 @@ with st.expander(f"View all posters listed by TMDb ({len(posters)})"):
             f"{', '.join(writers) if writers else 'Not reported by TMDb'}"
         )
 
-    st.write(
-        f"**Cast:** {', '.join(cast) if cast else 'Not reported by TMDb'}"
-    )
+    with right:
+        st.write(f"**Budget:** {format_money(details.get('budget'))}")
+        st.write(
+            f"**Box-office revenue:** "
+            f"{format_money(details.get('revenue'))}"
+        )
+        st.write(f"**Production companies/banner:** {companies}")
+        st.write(
+            f"**Cast:** "
+            f"{', '.join(cast) if cast else 'Not reported by TMDb'}"
+        )
 
-    # Awards are supplementary and not complete.
+    show_movie_posters(images)
+
     with st.expander("Awards and recognition"):
-        awards = search_wikidata_awards(movie_id)
+        awards = get_wikidata_awards(movie_id)
+
         if awards:
-            st.write("Wikidata lists these award/recognition items:")
+            st.write("Wikidata lists these award items:")
             for award in awards:
                 st.write(f"- {award}")
             st.markdown("[Check Wikidata](https://www.wikidata.org/)")
         else:
             st.write(
-                "No awards were found in the supplementary Wikidata lookup. "
-                "This does not mean the film received no awards."
+                "No awards were found in the supplementary Wikidata lookup."
             )
             st.caption(
-                "TMDb does not provide complete awards data. Verify awards "
-                "with official festival, academy, or award-organization sources."
+                "This does not mean the film received no awards. TMDb does "
+                "not provide complete awards data; verify with official "
+                "festival or award-organization sources."
             )
 
-    video_results = videos.get("results", [])
     trailer = next(
         (
             item
-            for item in video_results
+            for item in videos.get("results", [])
             if item.get("site") == "YouTube"
             and item.get("type") in {"Trailer", "Teaser"}
         ),
@@ -623,504 +737,383 @@ with st.expander(f"View all posters listed by TMDb ({len(posters)})"):
 
     if trailer and trailer.get("key"):
         st.markdown(
-            f"[Watch a listed trailer on YouTube]"
+            "[Watch a listed trailer on YouTube]"
             f"(https://www.youtube.com/watch?v={trailer['key']})"
         )
 
-    display_watch_providers(
-        providers,
-        selected_country,
-        next(
-            (
-                name
-                for name, code in COUNTRIES.items()
-                if code == selected_country
-            ),
-            selected_country,
+    selected_country_name = next(
+        (
+            name for name, code in COUNTRIES.items()
+            if code == country_code
         ),
+        country_code,
     )
 
-    # Film archive discovery: catalogue records, not guaranteed streaming.
-    st.markdown("#### Archive and library records")
-    st.caption(
-        "These are supplementary catalogue searches. A record does not "
-        "guarantee that the film is digitized or playable."
+    show_watch_providers(
+        providers,
+        country_code,
+        selected_country_name,
     )
 
-    archive_results = search_internet_archive_films(title, 8)
+    show_archive_results(title)
 
-    if archive_results:
-        for item in archive_results:
+
+def show_archive_finder():
+    st.header("🗄️ Film Archive Finder")
+    st.write(
+        "Search archive catalogue records by film title, filmmaker, person, "
+        "event, place, or topic."
+    )
+
+    archive_query = st.text_input(
+        "Archive search",
+        key="archive_finder_query",
+        placeholder="For example: Satyajit Ray or 1940s newsreels",
+    )
+
+    archive_limit = st.slider(
+        "Maximum results per directly searched archive",
+        min_value=5,
+        max_value=25,
+        value=10,
+        key="archive_finder_limit",
+    )
+
+    if st.button("Search film archives", type="primary"):
+        if not archive_query.strip():
+            st.error("Enter a title, person, event, place, or topic.")
+        else:
+            results = []
+
+            try:
+                with st.spinner("Searching Internet Archive..."):
+                    results.extend(
+                        search_internet_archive_films(
+                            archive_query,
+                            archive_limit,
+                        )
+                    )
+            except Exception as exc:
+                st.warning(f"Internet Archive search failed: {exc}")
+
+            try:
+                with st.spinner("Searching Library of Congress..."):
+                    results.extend(
+                        search_library_of_congress_films(
+                            archive_query,
+                            archive_limit,
+                        )
+                    )
+            except Exception as exc:
+                st.warning(f"Library of Congress search failed: {exc}")
+
+            europeana_key = get_secret("EUROPEANA_API_KEY")
+            if europeana_key:
+                try:
+                    with st.spinner("Searching Europeana video records..."):
+                        results.extend(
+                            search_europeana_films(
+                                archive_query,
+                                archive_limit,
+                                europeana_key,
+                            )
+                        )
+                except Exception:
+                    st.warning(
+                        "Europeana search failed. Check its key in this "
+                        "app's Streamlit Secrets."
+                    )
+
+            st.session_state["archive_finder_results"] = results
+            st.session_state["archive_finder_last_query"] = archive_query
+
+    results = st.session_state.get("archive_finder_results", [])
+
+    if results:
+        st.subheader(f"Direct catalogue results: {len(results)}")
+
+        for item in results:
             st.markdown(
-                f"- [{item['title']}]({item['record_url']}) "
-                f"({item.get('date') or 'date not listed'}) — "
-                f"{item.get('source')}"
+                f"**{item.get('title', 'Untitled record')}** — "
+                f"{item.get('source', 'Archive')} "
+                f"({item.get('date') or 'date not listed'})"
             )
-    else:
-        st.write("No matching Internet Archive film records were returned.")
 
-    europeana_key = get_secret("EUROPEANA_API_KEY")
-    if europeana_key:
-        europeana_items = search_europeana_films(
-            title,
-            8,
-            europeana_key,
+            if item.get("record_url"):
+                st.markdown(f"[Open catalogue record]({item['record_url']})")
+
+            if item.get("digital_url"):
+                st.markdown(
+                    f"[Open listed digital item]({item['digital_url']})"
+                )
+
+            if item.get("creator"):
+                st.caption(f"Creator: {item['creator']}")
+
+            if item.get("description"):
+                st.write(item["description"])
+
+            if item.get("access_note"):
+                st.caption(item["access_note"])
+
+            st.divider()
+    elif st.session_state.get("archive_finder_last_query"):
+        st.info(
+            "No matching direct catalogue records were returned. This does "
+            "not prove the film is absent from archives."
         )
 
-        if europeana_items:
-            for item in europeana_items:
-                if item.get("record_url"):
-                    st.markdown(
-                        f"- [{item['title']}]({item['record_url']}) — "
-                        f"{item['source']}"
-                    )
-        else:
-            st.write("No matching Europeana film records were returned.")
-    else:
+    query = st.session_state.get(
+        "archive_finder_last_query",
+        archive_query if "archive_query" in locals() else "",
+    )
+
+    if query:
+        encoded = quote(query.strip(), safe="")
+
+        st.subheader("Official film archive catalogues")
         st.caption(
-            "To search Europeana, add EUROPEANA_API_KEY to this app's "
-            "Streamlit Secrets."
+            "These links open official archive sites or targeted searches. "
+            "The app does not automatically search every archive."
+        )
+
+        archive_links = [
+            (
+                "NFDC–National Film Archive of India",
+                "India",
+                "https://nfai.nfdcindia.com/",
+                f"https://www.google.com/search?q={quote('site:nfai.nfdcindia.com ' + query, safe='')}",
+                "Official site; not directly searched by this app.",
+            ),
+            (
+                "Library of Congress Film and Video",
+                "United States",
+                "https://www.loc.gov/film-and-videos/",
+                f"https://www.loc.gov/search/?q={encoded}+film+video",
+                "The app also searches the Library of Congress API.",
+            ),
+            (
+                "BFI National Archive",
+                "United Kingdom",
+                "https://www.bfi.org.uk/bfi-national-archive",
+                f"https://www.google.com/search?q={quote('site:bfi.org.uk ' + query + ' film archive', safe='')}",
+                "Official site; catalogue search is not integrated here.",
+            ),
+            (
+                "National Film and Sound Archive of Australia",
+                "Australia",
+                "https://www.nfsa.gov.au/collection",
+                f"https://www.google.com/search?q={quote('site:nfsa.gov.au ' + query, safe='')}",
+                "Official collection site; viewing access varies.",
+            ),
+            (
+                "Institut national de l'audiovisuel (INA)",
+                "France",
+                "https://www.ina.fr/",
+                f"https://www.google.com/search?q={quote('site:ina.fr ' + query, safe='')}",
+                "Official audiovisual archive; access varies by item.",
+            ),
+            (
+                "EYE Filmmuseum",
+                "Netherlands",
+                "https://www.eyefilm.nl/en/collection",
+                f"https://www.google.com/search?q={quote('site:eyefilm.nl ' + query, safe='')}",
+                "Official collection site; not directly searched here.",
+            ),
+            (
+                "FIAF archive directory",
+                "International",
+                "https://www.fiafnet.org/",
+                "https://www.fiafnet.org/pages/Resources/Catalogues.html",
+                "Directory of film archives; not a global streaming service.",
+            ),
+            (
+                "US National Archives Catalog",
+                "United States",
+                "https://catalog.archives.gov/",
+                f"https://catalog.archives.gov/search?query={encoded}",
+                "Some materials require a request or onsite access.",
+            ),
+        ]
+
+        st.dataframe(
+            [
+                {
+                    "Archive": name,
+                    "Country": country,
+                    "Official site": site,
+                    "Search/catalogue link": search_link,
+                    "Notes": note,
+                }
+                for name, country, site, search_link, note in archive_links
+            ],
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "Official site": st.column_config.LinkColumn("Official site"),
+                "Search/catalogue link": st.column_config.LinkColumn(
+                    "Search/catalogue link"
+                ),
+            },
+        )
+
+        st.caption(
+            "A catalogue record does not guarantee that a film is digitized, "
+            "playable online, or free to access. Contact the archive for "
+            "viewing and rights information."
         )
 
 
 # ---------------------------------------------------------------------
-# User interface
+# Main user interface
 # ---------------------------------------------------------------------
 
 st.title("🎬 Movie Research")
 st.write(
-    "Search documentary and general films, review available metadata, "
-    "and check reported viewing options by country."
+    "Research documentary and general films, view available film details "
+    "and posters, check reported viewing options, and locate archive records."
 )
 
 st.info(
-    "No service contains every film worldwide. TMDb provides much of the "
-    "film metadata and regional provider data. Missing figures are shown "
+    "No single service covers every film worldwide. TMDb supplies much of "
+    "the film metadata and provider information. Missing values are shown "
     "as not reported rather than guessed."
 )
 
-mode = st.radio(
-    "Choose a search section",
-    ["Documentary Films", "General Films"],
-    horizontal=True,
+film_tab, archive_tab = st.tabs(
+    ["Film Search", "Film Archive Finder"]
 )
 
-with st.form("movie_search_form"):
-    query = st.text_input(
-        "Film title, person, event, topic, or idea",
-        placeholder=(
-            "For example: films about the Bengal famine, or a film title"
-        ),
+with film_tab:
+    mode = st.radio(
+        "Search type",
+        ["Documentary Films", "General Films"],
+        horizontal=True,
     )
 
-    available_languages = get_tmdb_languages(TMDB_API_KEY)
-    language_options = ["Any language"] + sorted(
-        available_languages.values(),
+    languages = get_tmdb_languages(TMDB_API_KEY)
+    language_choices = ["Any language"] + sorted(
+        languages.values(),
         key=str.lower,
     )
-    language_name = st.selectbox(
-        "Language (optional)",
-        language_options,
+
+    with st.form("film_search_form"):
+        query = st.text_input(
+            "Film title, person, event, topic, or idea",
+            placeholder="For example: films about the Bengal famine",
+        )
+
+        selected_language = st.selectbox(
+            "Language (optional)",
+            language_choices,
+        )
+
+        country_name = st.selectbox(
+            "Country for viewing availability",
+            list(COUNTRIES.keys()),
+            index=list(COUNTRIES.keys()).index("India"),
+        )
+
+        submitted = st.form_submit_button(
+            "Search films",
+            type="primary",
+        )
+
+    if submitted:
+        if not query.strip():
+            st.error("Enter a film title, person, event, topic, or idea.")
+        else:
+            try:
+                with st.spinner("Searching TMDb..."):
+                    raw_results = search_tmdb_movies(query)
+
+                language_code = None
+                if selected_language != "Any language":
+                    language_code = next(
+                        (
+                            code
+                            for code, name in languages.items()
+                            if name == selected_language
+                        ),
+                        None,
+                    )
+
+                filtered_results = []
+
+                for film in raw_results:
+                    if (
+                        language_code
+                        and film.get("original_language") != language_code
+                    ):
+                        continue
+
+                    # TMDb genre ID 99 is Documentary.
+                    if mode == "Documentary Films":
+                        if 99 not in film.get("genre_ids", []):
+                            continue
+
+                    filtered_results.append(film)
+
+                st.session_state["movie_results"] = filtered_results
+                st.session_state["movie_country_code"] = COUNTRIES[country_name]
+                st.session_state["movie_search_mode"] = mode
+
+                if mode == "Documentary Films" and not filtered_results:
+                    st.info(
+                        "No results tagged as documentaries were returned. "
+                        "TMDb's genre tagging is not complete. Try broader "
+                        "keywords or use General Films."
+                    )
+
+            except Exception as exc:
+                st.error(f"Film search failed: {exc}")
+
+    movie_results = st.session_state.get("movie_results", [])
+    country_code = st.session_state.get(
+        "movie_country_code",
+        COUNTRIES["India"],
     )
 
-    country_name = st.selectbox(
-        "Country for viewing availability",
-        list(COUNTRIES.keys()),
-        index=list(COUNTRIES.keys()).index("India"),
-    )
+    if movie_results:
+        labels = []
 
-    submitted = st.form_submit_button(
-        "Search films",
-        type="primary",
-    )
+        for film in movie_results:
+            title = film.get("title") or "Untitled"
+            year = (film.get("release_date") or "")[:4]
+            language = film.get("original_language", "").upper()
 
+            parts = [title]
+            if year:
+                parts.append(year)
+            if language:
+                parts.append(language)
 
-if submitted:
-    if not query.strip():
-        st.error("Enter a film title, person, event, topic, or idea.")
-    else:
-        try:
-            with st.spinner("Searching TMDb..."):
-                raw_results = search_tmdb_movies(query, TMDB_API_KEY)
+            labels.append(" — ".join(parts))
 
-            language_code = None
-            if language_name != "Any language":
-                language_code = next(
-                    (
-                        code
-                        for code, name in available_languages.items()
-                        if name == language_name
-                    ),
-                    None,
-                )
+        selected_index = st.selectbox(
+            "Choose a film",
+            range(len(movie_results)),
+            format_func=lambda index: labels[index],
+        )
 
-            filtered = []
+        show_movie_details(
+            movie_results[selected_index],
+            country_code,
+        )
+    elif submitted and query.strip():
+        st.info(
+            "No matching films were returned. Try fewer words, another "
+            "language, or General Films."
+        )
 
-            for film in raw_results:
-                if language_code and film.get("original_language") != language_code:
-                    continue
-
-                genre_ids = film.get("genre_ids", [])
-
-                if mode == "Documentary Films" and 99 not in genre_ids:
-                    continue
-
-                filtered.append(film)
-
-            st.session_state["movie_results"] = filtered
-            st.session_state["movie_query"] = query
-            st.session_state["movie_mode"] = mode
-            st.session_state["movie_country"] = COUNTRIES[country_name]
-
-            if mode == "Documentary Films" and not filtered:
-                st.info(
-                    "TMDb did not return results tagged as documentaries "
-                    "for this search. Try broader wording or search under "
-                    "General Films; topic-based tagging is not complete."
-                )
-
-        except Exception as exc:
-            st.error(f"Film search failed: {exc}")
-
-
-results = st.session_state.get("movie_results", [])
-selected_country_code = st.session_state.get(
-    "movie_country",
-    COUNTRIES["India"],
-)
-
-if results:
-    labels = []
-
-    for film in results:
-        title = film.get("title") or "Untitled"
-        year = (film.get("release_date") or "")[:4]
-        original_language = film.get("original_language") or ""
-        label_parts = [title]
-
-        if year:
-            label_parts.append(year)
-        if original_language:
-            label_parts.append(original_language.upper())
-
-        labels.append(" — ".join(label_parts))
-
-    selected_index = st.selectbox(
-        "Choose a film to view its details",
-        range(len(results)),
-        format_func=lambda index: labels[index],
-    )
-
-    selected_film = results[selected_index]
-    show_movie_details(selected_film, selected_country_code)
-
-elif submitted and query.strip():
-    st.info(
-        "No matching films were returned. Try fewer words, a different title, "
-        "or another language."
-    )
-
-
-# ---------------------------------------------------------------------
-# TMDb attribution
-# ---------------------------------------------------------------------
+with archive_tab:
+    show_archive_finder()
 
 st.divider()
 st.caption(
     "This product uses the TMDB API but is not endorsed or certified by TMDB."
 )
 st.caption(
-    "Viewing-provider availability is supplied by TMDb, may change, and "
-    "should be verified on the provider's own website."
-)
-
-
-# ---------------------------------------------------------------------
-# Film Archive Finder
-# Paste this block at the end of movie_app.py
-# ---------------------------------------------------------------------
-
-from urllib.parse import quote as url_quote
-
-
-@st.cache_data(ttl=1800, show_spinner=False)
-def film_archive_search_internet_archive(query, limit=10):
-    """Search Internet Archive's public metadata API for film items."""
-    response = requests.get(
-        "https://archive.org/advancedsearch.php",
-        params=[
-            ("q", f"({query}) AND mediatype:movies"),
-            ("fl[]", "identifier"),
-            ("fl[]", "title"),
-            ("fl[]", "date"),
-            ("fl[]", "creator"),
-            ("rows", str(limit)),
-            ("page", "1"),
-            ("output", "json"),
-            ("sort[]", "score desc"),
-        ],
-        headers={"User-Agent": "MovieResearchApp/1.0"},
-        timeout=40,
-    )
-    response.raise_for_status()
-
-    documents = response.json().get("response", {}).get("docs", [])
-    results = []
-
-    for item in documents:
-        identifier = item.get("identifier", "")
-        if not identifier:
-            continue
-
-        title = item.get("title", "Untitled film record")
-        creator = item.get("creator", "")
-
-        if isinstance(title, list):
-            title = "; ".join(str(value) for value in title)
-        if isinstance(creator, list):
-            creator = ", ".join(str(value) for value in creator)
-
-        results.append({
-            "Film / record title": title,
-            "Date": item.get("date", ""),
-            "Creator": creator,
-            "Archive": "Internet Archive",
-            "Record link": f"https://archive.org/details/{identifier}",
-            "Result type": "API catalogue result; playback not verified",
-        })
-
-    return results
-
-
-@st.cache_data(ttl=1800, show_spinner=False)
-def film_archive_search_loc(query, limit=10):
-    """Search the Library of Congress public catalogue API."""
-    response = requests.get(
-        "https://www.loc.gov/search/",
-        params={
-            "fo": "json",
-            "q": f"{query} film video",
-            "c": limit,
-        },
-        headers={"User-Agent": "MovieResearchApp/1.0"},
-        timeout=40,
-    )
-    response.raise_for_status()
-
-    results = []
-
-    for item in response.json().get("results", []):
-        title = item.get("title", "")
-        record_url = item.get("url", "")
-
-        if not title or not record_url:
-            continue
-
-        results.append({
-            "Film / record title": title,
-            "Date": item.get("date", ""),
-            "Creator": "",
-            "Archive": "Library of Congress",
-            "Record link": record_url,
-            "Result type": "API catalogue result; playback not verified",
-        })
-
-    return results
-
-
-def film_archive_official_links(query):
-    """Provide official archive/catalogue links; these are not API results."""
-    encoded = url_quote(query.strip(), safe="")
-    google_query = lambda domain: (
-        "https://www.google.com/search?q="
-        + url_quote(f'site:{domain} "{query}" film', safe="")
-    )
-
-    return [
-        {
-            "Archive": "National Film Archive of India (NFDC-NFAI)",
-            "Country": "India",
-            "Official site": "https://nfai.nfdcindia.com/",
-            "Search link": google_query("nfai.nfdcindia.com"),
-            "Access note": (
-                "Official archive site. The app does not search its catalogue directly."
-            ),
-        },
-        {
-            "Archive": "Library of Congress — Film and Video",
-            "Country": "United States",
-            "Official site": "https://www.loc.gov/film-and-videos/",
-            "Search link": google_query("loc.gov"),
-            "Access note": (
-                "The app also searches the Library of Congress public API above."
-            ),
-        },
-        {
-            "Archive": "BFI National Archive",
-            "Country": "United Kingdom",
-            "Official site": "https://www.bfi.org.uk/bfi-national-archive",
-            "Search link": google_query("bfi.org.uk"),
-            "Access note": (
-                "Official archive information. The app does not search BFI records directly."
-            ),
-        },
-        {
-            "Archive": "National Film and Sound Archive of Australia",
-            "Country": "Australia",
-            "Official site": "https://www.nfsa.gov.au/collection",
-            "Search link": google_query("nfsa.gov.au"),
-            "Access note": (
-                "Official collection site. Search and viewing access vary by item."
-            ),
-        },
-        {
-            "Archive": "Institut national de l'audiovisuel (INA)",
-            "Country": "France",
-            "Official site": "https://www.ina.fr/",
-            "Search link": google_query("ina.fr"),
-            "Access note": (
-                "Official audiovisual archive site; some viewing may be restricted."
-            ),
-        },
-        {
-            "Archive": "EYE Filmmuseum",
-            "Country": "Netherlands",
-            "Official site": "https://www.eyefilm.nl/en/collection",
-            "Search link": google_query("eyefilm.nl"),
-            "Access note": (
-                "Official collection site. A catalogue record may not mean online playback."
-            ),
-        },
-        {
-            "Archive": "FIAF — International Federation of Film Archives",
-            "Country": "International directory",
-            "Official site": "https://www.fiafnet.org/",
-            "Search link": "https://www.fiafnet.org/pages/Resources/Catalogues.html",
-            "Access note": (
-                "Use FIAF's resources to identify member archives; it is not a global streaming service."
-            ),
-        },
-        {
-            "Archive": "National Archives Catalog (NARA)",
-            "Country": "United States",
-            "Official site": "https://catalog.archives.gov/",
-            "Search link": (
-                "https://catalog.archives.gov/search?"
-                f"query={encoded}"
-            ),
-            "Access note": (
-                "Archive catalogue; some material requires a request or onsite access."
-            ),
-        },
-    ]
-
-
-st.divider()
-st.header("🗄️ Film Archive Finder")
-st.write(
-    "Look for archive catalogue records by film title, filmmaker, person, "
-    "event, place, or topic."
-)
-
-st.caption(
-    "Direct API searches currently cover Internet Archive and the Library "
-    "of Congress. Other links open official archive sites or targeted web "
-    "searches; they are not results from those archives' databases."
-)
-
-with st.form("film_archive_finder_form"):
-    archive_query = st.text_input(
-        "Film title, person, event, place, or topic",
-        key="film_archive_finder_query",
-        placeholder="For example: Satyajit Ray, Partition of India, or 1940s newsreels",
-    )
-
-    archive_limit = st.slider(
-        "Maximum results from each searchable catalogue",
-        min_value=5,
-        max_value=25,
-        value=10,
-        key="film_archive_finder_limit",
-    )
-
-    archive_submitted = st.form_submit_button(
-        "Search film archives",
-        type="primary",
-    )
-
-if archive_submitted:
-    if not archive_query.strip():
-        st.error("Enter a film title, person, event, place, or topic.")
-    else:
-        archive_results = []
-
-        try:
-            with st.spinner("Searching Internet Archive..."):
-                archive_results.extend(
-                    film_archive_search_internet_archive(
-                        archive_query,
-                        int(archive_limit),
-                    )
-                )
-        except Exception as exc:
-            st.warning(f"Internet Archive search failed: {exc}")
-
-        try:
-            with st.spinner("Searching Library of Congress..."):
-                archive_results.extend(
-                    film_archive_search_loc(
-                        archive_query,
-                        int(archive_limit),
-                    )
-                )
-        except Exception as exc:
-            st.warning(f"Library of Congress search failed: {exc}")
-
-        st.session_state["film_archive_finder_results"] = archive_results
-        st.session_state["film_archive_finder_query_saved"] = archive_query
-
-finder_results = st.session_state.get(
-    "film_archive_finder_results",
-    [],
-)
-finder_query = st.session_state.get(
-    "film_archive_finder_query_saved",
-    "",
-)
-
-if finder_results:
-    st.subheader(f"Direct catalogue results: {len(finder_results)}")
-
-    st.dataframe(
-        finder_results,
-        use_container_width=True,
-        hide_index=True,
-        column_config={
-            "Record link": st.column_config.LinkColumn("Record link"),
-        },
-    )
-else:
-    st.info(
-        "No direct archive results are currently loaded. Search above; "
-        "the official archive links below are still available."
-    )
-
-if finder_query.strip():
-    st.subheader("Official archive and catalogue links")
-    link_rows = film_archive_official_links(finder_query)
-
-    st.dataframe(
-        link_rows,
-        use_container_width=True,
-        hide_index=True,
-        column_config={
-            "Official site": st.column_config.LinkColumn("Official site"),
-            "Search link": st.column_config.LinkColumn("Search link"),
-        },
-    )
-
-st.caption(
-    "A catalogue result identifies a record or holding; it does not confirm "
-    "that the film is digitized, playable online, or free to access. Contact "
-    "the archive for rights, viewing, and reproduction information."
+    "Streaming availability can change. Check the linked provider directly. "
+    "Respect each archive's copyright and access conditions."
 )
