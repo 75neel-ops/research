@@ -525,13 +525,28 @@ def show_movie_details(movie, selected_country):
         if person.get("name")
     ]
 
-    poster_path = details.get("poster_path")
-    if poster_path:
-        st.image(
-            f"{TMDB_IMAGE_BASE}{poster_path}",
-            width=220,
-            caption="Poster image provided through TMDb",
-        )
+   posters = images.get("posters", [])
+
+with st.expander(f"View all posters listed by TMDb ({len(posters)})"):
+    if posters:
+        columns = st.columns(4)
+
+        for index, poster in enumerate(posters):
+            poster_path = poster.get("file_path")
+            if not poster_path:
+                continue
+
+            language_code = poster.get("iso_639_1") or "Language not listed"
+            poster_url = f"{TMDB_IMAGE_BASE}{poster_path}"
+
+            with columns[index % 4]:
+                st.image(
+                    poster_url,
+                    caption=f"Poster language: {language_code}",
+                    use_container_width=True,
+                )
+    else:
+        st.info("TMDb does not list posters for this film.")
 
     st.markdown(f"## {title}")
 
