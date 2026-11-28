@@ -474,6 +474,7 @@ def show_movie_details(movie, selected_country):
         credits = get_movie_credits(movie_id, TMDB_API_KEY)
         providers = get_movie_watch_providers(movie_id, TMDB_API_KEY)
         videos = get_movie_videos(movie_id, TMDB_API_KEY)
+        images = get_movie_images(movie_id, TMDB_API_KEY)
     except Exception as exc:
         st.error(f"Could not load TMDb details: {exc}")
         return
