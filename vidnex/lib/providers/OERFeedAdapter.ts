@@ -21,24 +21,39 @@ export class OERFeedAdapter implements VideoProvider {
     const items: VideoResult[] = [];
 
     for (const feed of feeds) {
-      if (feed.status === "rejected") { warnings.push("One educational feed could not be reached."); continue; }
+      if (feed.status === "rejected") {
+        warnings.push("One educational feed could not be reached.");
+        continue;
+      }
+
       for (const item of feed.value.items ?? []) {
         const title = item.title ?? "Untitled learning resource";
         const description = item.contentSnippet ?? item.content ?? "";
         const haystack = `${title} ${description}`.toLowerCase();
         if (!terms.every(term => haystack.includes(term))) continue;
+
         const link = item.link ?? "";
         if (!link) continue;
-        const media = (item as any)["media:content"];
-        const thumb = (item as any)["media:thumbnail"];
+
+        const thumb = (item as typeof item & {
+          "media:thumbnail"?: { $?: { url?: string } };
+        })["media:thumbnail"];
+        const author = (item as typeof item & { author?: string }).author;
         const sourceId = link;
+
         items.push({
-          id: `oer:${sourceId}`, source: "oer", sourceId,
-          title, description: String(description).slice(0, 2500),
-          creator: item.creator ?? item.author ?? feed.value.title ?? "Open educational resource",
+          id: `oer:${sourceId}`,
+          source: "oer",
+          sourceId,
+          title,
+          description: String(description).slice(0, 2500),
+          creator: item.creator ?? author ?? feed.value.title ?? "Open educational resource",
           thumbnailUrl: thumb?.$?.url ?? null,
-          externalUrl: link, embedUrl: null, durationSeconds: null,
-          publishedAt: item.isoDate ?? item.pubDate ?? null, tags: [],
+          externalUrl: link,
+          embedUrl: null,
+          durationSeconds: null,
+          publishedAt: item.isoDate ?? item.pubDate ?? null,
+          tags: [],
           isEmbeddable: false
         });
       }
