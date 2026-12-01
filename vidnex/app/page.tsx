@@ -18,21 +18,29 @@ export default function Home() {
   const [warnings, setWarnings] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
+  const [nextPageToken, setNextPageToken] = useState<string | null>(null);
   const [selected, setSelected] = useState<VideoResult | null>(null);
 
-  async function search(term = query) {
-    if (term.trim().length < 2) return;
+  async function search(term = query, pageToken?: string, append = false) {
+    if (term.trim().length < 2 || loading) return;
     setLoading(true);
     setSearched(true);
-    setSelected(null);
+    if (!append) {
+      setSelected(null);
+      setNextPageToken(null);
+    }
     try {
-      const response = await fetch(`/api/search?q=${encodeURIComponent(term)}&limit=18`);
+      const params = new URLSearchParams({ q: term, limit: "50" });
+      if (pageToken) params.set("pageToken", pageToken);
+      const response = await fetch(`/api/search?${params.toString()}`);
       const data = await response.json();
-      setVideos(data.items ?? []);
+      if (!response.ok) throw new Error(data.error ?? "Search failed");
+      setVideos(current => append ? [...current, ...(data.items ?? [])] : (data.items ?? []));
+      setNextPageToken(data.nextPageToken ?? null);
       setWarnings(data.warnings ?? []);
-    } catch {
-      setVideos([]);
-      setWarnings(["Search service is temporarily unavailable. Please try again."]);
+    } catch (error) {
+      if (!append) setVideos([]);
+      setWarnings([error instanceof Error ? error.message : "Search service is temporarily unavailable. Please try again."]);
     } finally {
       setLoading(false);
     }
@@ -86,6 +94,7 @@ export default function Home() {
             <div className="p-4"><h3 className="line-clamp-2 min-h-12 font-semibold leading-6">{video.title}</h3><p className="mt-2 truncate text-sm text-slate-400">{video.creator}</p><div className="mt-4 flex items-center justify-between text-xs text-slate-500"><span className="flex items-center gap-1"><Clock3 size={13}/>{duration(video.durationSeconds)}</span><a href={video.externalUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 hover:text-indigo-200">Open source <ExternalLink size={12}/></a></div></div>
           </article>)}
         </div>
+        {nextPageToken && <div className="mt-8 text-center"><button disabled={loading} onClick={() => void search(query, nextPageToken, true)} className="rounded-xl border border-indigo-300/30 px-6 py-3 text-sm font-semibold text-indigo-200 transition hover:bg-indigo-300/10 disabled:opacity-50">{loading ? "Loading…" : "Load more videos"}</button></div>}
       </section>}
 
       {selected && <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" onClick={() => setSelected(null)}>
