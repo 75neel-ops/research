@@ -10,7 +10,7 @@ const querySchema = z.object({
   q: z.string().trim().min(2).max(180),
   limit: z.coerce.number().int().min(1).max(50).default(50),
   pageToken: z.string().optional(),
-  source: z.enum(["all", "youtube", "other"]).default("all")
+  source: z.enum(["all", "youtube", "other", "peertube", "archive", "vimeo", "oer"]).default("all")
 });
 
 export const runtime = "nodejs";
@@ -27,17 +27,27 @@ export async function GET(request: NextRequest) {
   }
 
   const source = parsed.data.source;
-  // PeerTube and Internet Archive work without credentials. Vimeo and RSS
-  // feeds are enabled only when the owner supplies their configuration.
-  const providers = source === "youtube"
-    ? [new YouTubeAdapter()]
-    : [
-        ...(source === "all" ? [new YouTubeAdapter()] : []),
-        new PeerTubeAdapter(),
-        new InternetArchiveAdapter(),
-        ...(process.env.VIMEO_ACCESS_TOKEN ? [new VimeoAdapter()] : []),
-        ...(process.env.OER_FEED_URLS ? [new OERFeedAdapter()] : [])
-      ];
+  const youtube = new YouTubeAdapter();
+  const peertube = new PeerTubeAdapter();
+  const archive = new InternetArchiveAdapter();
+  const vimeo = process.env.VIMEO_ACCESS_TOKEN ? new VimeoAdapter() : null;
+  const oer = process.env.OER_FEED_URLS ? new OERFeedAdapter() : null;
+
+  const providers = source === "youtube" ? [youtube]
+    : source === "peertube" ? [peertube]
+    : source === "archive" ? [archive]
+    : source === "vimeo" ? (vimeo ? [vimeo] : [])
+    : source === "oer" ? (oer ? [oer] : [])
+    : source === "other" ? [peertube, archive, ...(vimeo ? [vimeo] : []), ...(oer ? [oer] : [])]
+    : [youtube, peertube, archive, ...(vimeo ? [vimeo] : []), ...(oer ? [oer] : [])];
+
+  const unavailable: Record<string, string> = {
+    vimeo: "Vimeo is not enabled yet. Add VIMEO_ACCESS_TOKEN in Vercel Environment Variables.",
+    oer: "Open educational feeds are not configured yet. Add OER_FEED_URLS in Vercel Environment Variables."
+  };
+  if (providers.length === 0 && unavailable[source]) {
+    return NextResponse.json({ items: [], warnings: [unavailable[source]] });
+  }
 
   const settled = await Promise.allSettled(
     providers.map(provider => provider.search({
