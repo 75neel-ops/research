@@ -14,7 +14,7 @@ function duration(seconds: number | null) {
 
 export default function Home() {
   const [query, setQuery] = useState("");
-  const [sourceFilter, setSourceFilter] = useState<"all" | "youtube" | "other">("all");
+  const [sourceFilter, setSourceFilter] = useState<"all" | "youtube" | "other" | "peertube" | "archive" | "vimeo" | "oer">("all");
   const [videos, setVideos] = useState<VideoResult[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -69,7 +69,7 @@ export default function Home() {
 
         <div className="mx-auto mb-5 flex max-w-2xl flex-wrap items-center justify-center gap-3" aria-label="Choose video sources">
           <span className="w-full text-center text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">Choose where to search</span>
-          {([{value:"all",label:"All sources"},{value:"youtube",label:"YouTube"},{value:"other",label:"Other platforms"}] as const).map(option => <button key={option.value} type="button" aria-pressed={sourceFilter === option.value} onClick={() => { setSourceFilter(option.value); if (query.trim().length >= 2) void search(query, undefined, false, option.value); }} className={`rounded-xl border-2 px-5 py-3 text-sm font-bold transition ${sourceFilter === option.value ? "border-indigo-300 bg-indigo-300 text-slate-950 shadow-lg shadow-indigo-950/30" : "border-slate-600 bg-slate-900 text-slate-200 hover:border-indigo-300 hover:bg-slate-800"}`}>{option.label}</button>)}
+          {([{value:"all",label:"All sources"},{value:"youtube",label:"YouTube"},{value:"peertube",label:"PeerTube"},{value:"archive",label:"Internet Archive"},{value:"vimeo",label:"Vimeo"},{value:"oer",label:"Open education"},{value:"other",label:"All other platforms"}] as const).map(option => <button key={option.value} type="button" aria-pressed={sourceFilter === option.value} onClick={() => { setSourceFilter(option.value); if (query.trim().length >= 2) void search(query, undefined, false, option.value); }} className={`rounded-xl border-2 px-4 py-3 text-sm font-bold transition ${sourceFilter === option.value ? "border-indigo-300 bg-indigo-300 text-slate-950 shadow-lg shadow-indigo-950/30" : "border-slate-600 bg-slate-900 text-slate-200 hover:border-indigo-300 hover:bg-slate-800"}`}>{option.label}</button>)}
         </div>
 
         <form className="mx-auto mt-0 flex max-w-3xl items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.06] p-2 shadow-2xl shadow-indigo-950/30" onSubmit={e => { e.preventDefault(); void search(); }}>
@@ -88,7 +88,7 @@ export default function Home() {
       </section>
 
       {searched && <section className="mx-auto max-w-7xl px-6 pb-20">
-        <div className="mb-5 flex items-end justify-between"><div><p className="text-xs uppercase tracking-[0.2em] text-indigo-300">Search results</p><h2 className="mt-2 text-2xl font-bold">{videos.length} videos found</h2></div><span className="text-xs text-slate-500">Source: {sourceFilter === "all" ? "All platforms" : sourceFilter === "youtube" ? "YouTube" : "Other platforms"}</span></div>
+        <div className="mb-5 flex items-end justify-between"><div><p className="text-xs uppercase tracking-[0.2em] text-indigo-300">Search results</p><h2 className="mt-2 text-2xl font-bold">{videos.length} videos found</h2></div><span className="text-xs text-slate-500">Source: {{all:"All platforms",youtube:"YouTube",other:"All other platforms",peertube:"PeerTube",archive:"Internet Archive",vimeo:"Vimeo",oer:"Open educational feeds"}[sourceFilter]}</span></div>
         {warnings.map(w => <p key={w} className="mb-3 rounded-xl border border-amber-300/20 bg-amber-300/5 p-3 text-sm text-amber-200">{w}</p>)}
         {!loading && videos.length === 0 && <div className="rounded-2xl border border-white/10 p-10 text-center text-slate-400">No results yet. Try a broader search phrase.</div>}
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
