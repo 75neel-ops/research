@@ -1,4 +1,4 @@
-export type VideoSource = "youtube" | "vimeo" | "oer" | "watchmode" | "archive";
+export type VideoSource = "youtube" | "vimeo" | "oer" | "watchmode" | "archive" | "peertube";
 
 export interface VideoResult {
   id: string;
