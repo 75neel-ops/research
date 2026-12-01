@@ -19,7 +19,7 @@ export class YouTubeAdapter implements VideoProvider {
     if (!apiKey) throw new Error("YOUTUBE_API_KEY is not configured");
 
     const query = options.query.trim();
-    const limit = Math.min(Math.max(options.limit ?? 12, 1), 25);
+    const limit = Math.min(Math.max(options.limit ?? 50, 1), 50);
     const cacheKey = `yt:${query.toLowerCase()}:${limit}:${options.pageToken ?? ""}`;
     const cached = cacheGet<VideoSearchResponse>(cacheKey);
     if (cached) return cached;
