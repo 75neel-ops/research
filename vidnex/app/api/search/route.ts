@@ -4,6 +4,7 @@ import { YouTubeAdapter } from "@/lib/providers/YouTubeAdapter";
 import { VimeoAdapter } from "@/lib/providers/VimeoAdapter";
 import { OERFeedAdapter } from "@/lib/providers/OERFeedAdapter";
 import { InternetArchiveAdapter } from "@/lib/providers/InternetArchiveAdapter";
+import { PeerTubeAdapter } from "@/lib/providers/PeerTubeAdapter";
 
 const querySchema = z.object({
   q: z.string().trim().min(2).max(180),
@@ -26,10 +27,13 @@ export async function GET(request: NextRequest) {
   }
 
   const source = parsed.data.source;
+  // PeerTube and Internet Archive work without credentials. Vimeo and RSS
+  // feeds are enabled only when the owner supplies their configuration.
   const providers = source === "youtube"
     ? [new YouTubeAdapter()]
     : [
         ...(source === "all" ? [new YouTubeAdapter()] : []),
+        new PeerTubeAdapter(),
         new InternetArchiveAdapter(),
         ...(process.env.VIMEO_ACCESS_TOKEN ? [new VimeoAdapter()] : []),
         ...(process.env.OER_FEED_URLS ? [new OERFeedAdapter()] : [])
