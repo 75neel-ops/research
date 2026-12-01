@@ -3,6 +3,7 @@ import { z } from "zod";
 import { YouTubeAdapter } from "@/lib/providers/YouTubeAdapter";
 import { VimeoAdapter } from "@/lib/providers/VimeoAdapter";
 import { OERFeedAdapter } from "@/lib/providers/OERFeedAdapter";
+import { InternetArchiveAdapter } from "@/lib/providers/InternetArchiveAdapter";
 
 const querySchema = z.object({
   q: z.string().trim().min(2).max(180),
@@ -24,18 +25,34 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Enter a search term of at least 2 characters." }, { status: 400 });
   }
 
-  const providers = parsed.data.source === "youtube" ? [new YouTubeAdapter()] : parsed.data.source === "other" ? [new VimeoAdapter(), new OERFeedAdapter()] : [new YouTubeAdapter(), new VimeoAdapter(), new OERFeedAdapter()];
+  const source = parsed.data.source;
+  const providers = source === "youtube"
+    ? [new YouTubeAdapter()]
+    : [
+        ...(source === "all" ? [new YouTubeAdapter()] : []),
+        new InternetArchiveAdapter(),
+        ...(process.env.VIMEO_ACCESS_TOKEN ? [new VimeoAdapter()] : []),
+        ...(process.env.OER_FEED_URLS ? [new OERFeedAdapter()] : [])
+      ];
+
   const settled = await Promise.allSettled(
-    providers.map(provider => provider.search({ query: parsed.data.q, limit: parsed.data.limit, pageToken: provider.name === "youtube" ? parsed.data.pageToken : undefined }))
+    providers.map(provider => provider.search({
+      query: parsed.data.q,
+      limit: parsed.data.limit,
+      pageToken: provider.name === "youtube" ? parsed.data.pageToken : undefined
+    }))
   );
 
   const items = settled.flatMap(result => result.status === "fulfilled" ? result.value.items : []);
   const warnings = settled.flatMap((result, index) =>
-    result.status === "rejected" ? [`${providers[index].name}: ${result.reason instanceof Error ? result.reason.message : "provider unavailable"}`] :
-    result.value.warnings
+    result.status === "rejected"
+      ? [`${providers[index].name}: ${result.reason instanceof Error ? result.reason.message : "provider unavailable"}`]
+      : result.value.warnings
   );
 
-  const nextPageToken = settled.flatMap(result => result.status === "fulfilled" ? [result.value.nextPageToken] : []).find(Boolean);
+  const nextPageToken = settled.flatMap(result =>
+    result.status === "fulfilled" ? [result.value.nextPageToken] : []
+  ).find(Boolean);
 
   return NextResponse.json({ items, warnings, nextPageToken }, {
     headers: { "Cache-Control": "public, s-maxage=120, stale-while-revalidate=300" }
