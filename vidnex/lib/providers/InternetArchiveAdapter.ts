@@ -17,10 +17,17 @@ export class InternetArchiveAdapter implements VideoProvider {
     if (cached) return cached;
 
     const terms = query.split(/\s+/).filter(Boolean);
+    // Keep query terms to simple characters so the Archive Lucene query
+    // cannot be broken by punctuation or malformed regular-expression syntax.
     const textQuery = terms.map(term => {
-      const safe = term.replace(/[+-!(){}\[\]^"~*?:\\/]/g, " ").trim();
-      return safe ? `(${safe.split(/\s+/).map(word => `title:${word} OR description:${word}`).join(" OR ")})` : "";
+      const safe = term.replace(/[^a-zA-Z0-9_-]/g, " ").trim();
+      return safe
+        ? `(${safe.split(/\s+/).map(word => `title:${word} OR description:${word}`).join(" OR ")})`
+        : "";
     }).filter(Boolean).join(" AND ");
+
+    if (!textQuery) return { items: [], warnings: [] };
+
     const params = new URLSearchParams({
       q: `mediatype:movies AND ${textQuery}`,
       "fl[]": "identifier,title,description,creator,date,mediatype",
