@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { YouTubeAdapter } from "@/lib/providers/YouTubeAdapter";
+import { VimeoAdapter } from "@/lib/providers/VimeoAdapter";
+import { OERFeedAdapter } from "@/lib/providers/OERFeedAdapter";
 
 const querySchema = z.object({
   q: z.string().trim().min(2).max(180),
   limit: z.coerce.number().int().min(1).max(50).default(50),
-  pageToken: z.string().optional()
+  pageToken: z.string().optional(),
+  source: z.enum(["all", "youtube", "other"]).default("all")
 });
 
 export const runtime = "nodejs";
@@ -14,15 +17,16 @@ export async function GET(request: NextRequest) {
   const parsed = querySchema.safeParse({
     q: request.nextUrl.searchParams.get("q"),
     limit: request.nextUrl.searchParams.get("limit") ?? 50,
-    pageToken: request.nextUrl.searchParams.get("pageToken") ?? undefined
+    pageToken: request.nextUrl.searchParams.get("pageToken") ?? undefined,
+    source: request.nextUrl.searchParams.get("source") ?? "all"
   });
   if (!parsed.success) {
     return NextResponse.json({ error: "Enter a search term of at least 2 characters." }, { status: 400 });
   }
 
-  const providers = [new YouTubeAdapter()];
+  const providers = parsed.data.source === "youtube" ? [new YouTubeAdapter()] : parsed.data.source === "other" ? [new VimeoAdapter(), new OERFeedAdapter()] : [new YouTubeAdapter(), new VimeoAdapter(), new OERFeedAdapter()];
   const settled = await Promise.allSettled(
-    providers.map(provider => provider.search({ query: parsed.data.q, limit: parsed.data.limit, pageToken: parsed.data.pageToken }))
+    providers.map(provider => provider.search({ query: parsed.data.q, limit: parsed.data.limit, pageToken: provider.name === "youtube" ? parsed.data.pageToken : undefined }))
   );
 
   const items = settled.flatMap(result => result.status === "fulfilled" ? result.value.items : []);
