@@ -1881,7 +1881,7 @@ def render_records(category, records, question, allow_ai=False):
             or record.get("url")
             or f"{title}_{index}"
         )
-        form_key = f"{safe_key(category)}_record_{safe_key(record_identity)}"
+        form_key = f"{safe_key(category)}_record_{safe_key(record_identity)}_{index}"
 
         with st.expander(f"{index + 1}. {title}"):
             st.write(
