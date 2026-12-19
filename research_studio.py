@@ -342,7 +342,7 @@ Write analytical prose, identify evidence gaps, and distinguish established evid
     markdown = "\n\n".join(compiled)
     word_count = len(markdown.split())
     st.metric("Current draft word count", f"{word_count:,}")
-    citation_ids = [int(n) for n in __import__("re").findall(r"\\[S(\\d+)\\]", markdown)]
+    citation_ids = [int(n) for n in __import__("re").findall(r"\[S(\d+)\]", markdown)]
     invalid_ids = sorted({n for n in citation_ids if n < 1 or n > len(project.get("records", []))})
     with st.expander("Preliminary citation and completeness check", expanded=False):
         st.write(f"Recognised source markers: {len(citation_ids)}")
