@@ -17,6 +17,40 @@ DEPTHS = {
     "Deep research": "Pursue extensive source discovery, primary and secondary evidence, historiography, competing interpretations, gaps, uncertainty, and limitations.",
 }
 
+# Default scholarly narrative standard, modelled on the user's supplied 229-page Bengali paper.
+DESCRIPTIVE_RESEARCH_STYLE = """
+MANDATORY WRITING STYLE — DESCRIPTIVE, EXPLANATORY SCHOLARLY NARRATIVE:
+Write like a carefully researched academic book chapter, not an exam answer,
+abstract, outline, encyclopedia stub, or list of bullet points.
+
+Build a continuous, readable narrative. Explain the subject patiently and fully:
+introduce the issue; establish its historical or conceptual background; explain
+how and why developments occurred; describe people, institutions, events and
+processes; connect causes with consequences; use concrete, sourced examples;
+compare interpretations; discuss exceptions and unresolved questions; and draw
+a reasoned conclusion. Assume the reader is intelligent but may be new to the topic.
+
+Use clear numbered headings and meaningful subheadings. Under EACH subheading,
+write several developed paragraphs that explain the point in context. Do not make
+a heading followed by one sentence. Do not replace explanation with bullet lists.
+Use bullets only for genuinely enumerative material; use tables for useful
+comparisons, chronology or verified quantitative data. Explain what each table
+means in prose before or after it.
+
+For historical topics, distinguish chronology, contemporary testimony,
+administrative records, memoirs, later historiography and the researcher's
+interpretation. Describe the people and institutions in their actual context.
+Do not flatten different organisations, periods or individuals into one account.
+Explain unfamiliar terms and give dates and examples where the evidence supports
+them. Include relevant historiographical debate and counter-interpretations.
+
+Keep the prose substantial but not repetitive. Every paragraph must add context,
+evidence, explanation, comparison or analysis. Do not pad to reach a word target.
+Do not turn the chapter into a sequence of short answers. Preserve nuance and
+readability. Where the source base is thin, explain the gap honestly rather than
+inventing detail.
+"""
+
 
 def _ask_ai(prompt, get_secret):
     openai_key = get_secret("OPENAI_API_KEY")
@@ -97,6 +131,9 @@ SOURCE EVIDENCE:
 
 CURRENT CHAPTER:
 {draft}
+
+Follow this required descriptive narrative standard:
+{DESCRIPTIVE_RESEARCH_STYLE}
 
 Expand with substantial connected prose and meaningful subsections:
 - historical / conceptual context and definitions;
@@ -621,7 +658,10 @@ Do not infer details absent from the text. Clearly say if the extract is incompl
             chapter_prompt = f"""
 Read this research blueprint and return ONLY valid JSON, with this exact shape:
 {{"chapters":[{{"title":"Chapter title","purpose":"What this chapter must establish"}}]}}
-Create a coherent academic paper structure in {config['language']}.
+Create a coherent, detailed academic monograph-style structure in {config['language']}.
+Plan chapters that support sustained descriptive explanation, historical/contextual
+background, detailed event/person/institution studies, thematic analysis and synthesis.
+Avoid a shallow list of broad headings; give each chapter a clear narrative purpose.
 For a short paper, use 4–6 substantial sections; standard, 6–8 chapters;
 elaborated, 8–12 chapters; comprehensive monograph, 12–20 chapters or more
 where justified. Include introduction, literature review/context, methodology
@@ -705,6 +745,8 @@ SOURCE-BY-SOURCE EVIDENCE ANALYSIS FROM RETRIEVED DOCUMENT TEXT:
 
 ALREADY WRITTEN SECTIONS:
 {json.dumps(list(project.get('chapters', {}).keys()), ensure_ascii=False)}
+
+{DESCRIPTIVE_RESEARCH_STYLE}
 
 Required chapter architecture:
 1. Introduce the precise issue, historical/conceptual setting and analytical argument.
@@ -796,8 +838,9 @@ verification. Avoid repetition and maintain continuity with other chapters.
             extra_instruction = st.text_area("What should it cover?", key="studio_extra_instruction")
             if st.button("Draft additional section", disabled=not extra_title.strip()):
                 extra_prompt = f"""
-Write a detailed academic section titled "{extra_title}" for {config['topic']}.
+Write a detailed, descriptive academic book-style chapter titled "{extra_title}" for {config['topic']}.
 Language: {config['language']}. Citation style: {config['citation']}.
+{DESCRIPTIVE_RESEARCH_STYLE}
 Purpose/instructions: {extra_instruction}
 Blueprint: {project['plan']}
 Sources: {_source_digest(project.get('records', []))}
