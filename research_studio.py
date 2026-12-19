@@ -340,8 +340,19 @@ Write analytical prose, identify evidence gaps, and distinguish established evid
         for i, r in enumerate(project["records"], 1):
             compiled.append(f"{i}. {r.get('authors') or 'Author not listed'} ({r.get('year') or 'n.d.'}). *{r.get('title','Untitled')}*. {r.get('venue','')}. {r.get('url','')}")
     markdown = "\n\n".join(compiled)
+    word_count = len(markdown.split())
+    st.metric("Current draft word count", f"{word_count:,}")
+    citation_ids = [int(n) for n in __import__("re").findall(r"\\[S(\\d+)\\]", markdown)]
+    invalid_ids = sorted({n for n in citation_ids if n < 1 or n > len(project.get("records", []))})
+    with st.expander("Preliminary citation and completeness check", expanded=False):
+        st.write(f"Recognised source markers: {len(citation_ids)}")
+        if invalid_ids:
+            st.warning("These source markers do not match the current source list: " + ", ".join(f"[S{n}]" for n in invalid_ids))
+        else:
+            st.success("All numbered source markers refer to an item in the retrieved source list.")
+        st.caption("This is a reference-number check only. It does not prove that a source supports a claim or verify facts, quotations, page numbers, or full-text contents.")
     st.download_button(
-        "⬇️ Download current research draft (Markdown)",
+        "⬇️ Download current research paper (Markdown)",
         data=markdown.encode("utf-8"),
         file_name="research-paper-draft.md",
         mime="text/markdown",
@@ -357,4 +368,4 @@ Write analytical prose, identify evidence gaps, and distinguish established evid
             st.success("Research project and chapter drafts saved.")
         except Exception as exc:
             st.error(f"Could not save project: {exc}")
-    st.caption("This first release saves the complete project when you click Save. Save after each chapter. Source links are discovery leads; verify original documents and final citations before academic submission.")
+    st.caption("The app automatically saves each generated section to Supabase. Review the finished draft against original full texts and archival documents before academic submission.")
