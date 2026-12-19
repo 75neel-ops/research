@@ -101,6 +101,12 @@ def _download_source_text(record):
     if not url:
         return "", "No full-text URL supplied by the catalogue."
     try:
+        if "archive.org/metadata/" in url:
+            resolved = _resolve_archive_download(url)
+            if resolved:
+                url = resolved
+            else:
+                return "", "Internet Archive catalogue found, but no downloadable text/PDF file was listed."
         response = requests.get(
             url,
             headers={"User-Agent": "AcademicResearchStudio/1.0 (research access)"},
@@ -116,9 +122,34 @@ def _download_source_text(record):
             for page in reader.pages[:35]:
                 pages.append(page.extract_text() or "")
             text = "\\n".join(pages)
-            if not text.strip():
-                return "", "PDF downloaded, but no extractable text was found (possibly scanned)."
-            return text[:24000], f"PDF downloaded; text extracted from up to {min(len(reader.pages), 35)} pages."
+            if text.strip():
+                return text[:24000], f"PDF downloaded; text extracted from up to {min(len(reader.pages), 35)} pages."
+            # A scanned PDF has no text layer. Try Gemini's native PDF input.
+            gemini_key = st.secrets.get("GEMINI_API_KEY", "") if hasattr(st, "secrets") else ""
+            if gemini_key:
+                import base64
+                model = st.secrets.get("GEMINI_MODEL", "gemini-2.5-flash")
+                ocr_response = requests.post(
+                    "https://generativelanguage.googleapis.com/v1beta/"
+                    f"models/{model}:generateContent",
+                    params={"key": gemini_key},
+                    json={
+                        "contents": [{"parts": [
+                            {"text": "Transcribe the readable text from this scanned PDF faithfully. Preserve headings, dates, names and paragraph order. Mark illegible portions as [illegible]. Do not summarise or invent text."},
+                            {"inline_data": {"mime_type": "application/pdf", "data": base64.b64encode(payload[:18 * 1024 * 1024]).decode("ascii")}},
+                        ]}],
+                        "generationConfig": {"temperature": 0.0},
+                    },
+                    timeout=180,
+                )
+                ocr_response.raise_for_status()
+                ocr_text = ocr_response.json()["candidates"][0]["content"]["parts"][0]["text"]
+                if ocr_text.strip():
+                    return ocr_text[:24000], "Scanned PDF processed using Gemini document text recognition; verify transcription against page images."
+            return "", "PDF downloaded, but no extractable text was found. Scanned-PDF recognition was unavailable or unsuccessful."
+        if "text/plain" in content_type or url.lower().split("?")[0].endswith(".txt"):
+            text = payload.decode("utf-8", errors="replace")
+            return text[:24000], "Plain-text file downloaded."
         parser = _VisibleTextParser()
         parser.feed(response.text)
         text = " ".join(parser.parts)
@@ -303,6 +334,11 @@ def render_research_studio(searchers, deduplicate, get_secret, save_project):
                 except Exception as exc:
                     failures.append(str(exc)[:100])
             outcomes[name] = source_count if not failures else f"{source_count} records; {len(failures)} query errors"
+        book_archive_records = []
+        for search_query in search_queries[:3]:
+            book_archive_records.extend(_search_books_and_archives(search_query, int(limit)))
+        records.extend(book_archive_records)
+        outcomes["Open Library / Internet Archive"] = len(book_archive_records)
         records = deduplicate(records)
         if not records:
             st.warning("No source records were retrieved. Check the topic or try again; the plan can still be created, but it will be marked as having no retrieved sources.")
