@@ -108,7 +108,7 @@ def _strip_repeated_chapter_title(title, draft):
         shown = re.sub(r"[*_\`]", "", heading.group(1)).strip().casefold()
         expected = re.sub(r"[*_\`]", "", str(title)).strip().casefold()
         if shown == expected:
-            text = "\\n".join(text.splitlines()[1:]).lstrip()
+            text = "\n".join(text.splitlines()[1:]).lstrip()
     return text
 
 
