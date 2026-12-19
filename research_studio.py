@@ -182,50 +182,144 @@ Rules: cite supplied records only as [S1], [S2], etc. Do not fabricate reference
     with st.expander("Research blueprint", expanded=True):
         st.markdown(project.get("plan", ""))
 
-    st.subheader("Write and expand chapters")
-    chapter_title = st.text_input("Chapter / section title", placeholder="e.g. Historical background and historiography")
-    chapter_instruction = st.text_area(
-        "Additional instructions (optional)",
-        placeholder="Specific arguments, events, regions, people, or sources to examine...",
-        height=70,
+    st.subheader("Complete research-paper generation")
+    st.write(
+        "The app can now build a chapter sequence from the approved research blueprint "
+        "and draft the paper in stages. You can pause and continue if a long project "
+        "takes more than one session."
     )
-    if st.button("✍️ Draft this chapter", type="primary", disabled=not chapter_title.strip()):
-        prompt = f"""
-Write a substantial, academically rigorous chapter for the research project below.
 
-PROJECT: {config['topic']}
-SCOPE: {config.get('period') or 'As defined in the research plan'}
-OVERALL LENGTH: {LENGTHS[config['length']]}
+    if st.button("🧭 Create automatic chapter sequence", type="secondary"):
+        try:
+            chapter_prompt = f"""
+Read this research blueprint and return ONLY valid JSON, with this exact shape:
+{{"chapters":[{{"title":"Chapter title","purpose":"What this chapter must establish"}}]}}
+Create a coherent academic paper structure in {config['language']}.
+For a short paper, use 4–6 substantial sections; standard, 6–8 chapters;
+elaborated, 8–12 chapters; comprehensive monograph, 12–20 chapters or more
+where justified. Include introduction, literature review/context, methodology
+where appropriate, analytical chapters, conclusion, and research limitations.
+Avoid duplicate chapters. Do not include references as a chapter.
+TOPIC: {config['topic']}
+LENGTH: {LENGTHS[config['length']]}
 DEPTH: {DEPTHS[config['depth']]}
+BLUEPRINT:
+{project['plan']}
+"""
+            raw = _ask_ai(chapter_prompt, get_secret)
+            clean = raw.strip()
+            if clean.startswith("```"):
+                clean = clean.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+            parsed = json.loads(clean)
+            chapter_plan = parsed.get("chapters", [])
+            if not chapter_plan:
+                raise ValueError("The model returned an empty chapter sequence.")
+            project["chapter_plan"] = chapter_plan
+            project.setdefault("chapters", {})
+            st.session_state["academic_studio_project"] = project
+            st.success(f"Created a sequence of {len(chapter_plan)} sections.")
+        except Exception as exc:
+            st.error(f"Could not create the chapter sequence: {exc}")
+
+    chapter_plan = project.get("chapter_plan", [])
+    chapters = project.get("chapters", {})
+    if chapter_plan:
+        st.markdown("#### Planned paper structure")
+        for idx, item in enumerate(chapter_plan, 1):
+            title = item.get("title", f"Chapter {idx}")
+            status = "Completed" if title in chapters else "Waiting"
+            st.markdown(f"**{idx}. {title}** — {status}")
+            if item.get("purpose"):
+                st.caption(item["purpose"])
+
+        remaining = [item for item in chapter_plan if item.get("title") not in chapters]
+        completed = len(chapters)
+        st.progress(completed / max(len(chapter_plan), 1), text=f"{completed} of {len(chapter_plan)} sections drafted")
+
+        if st.button("📚 Generate complete paper automatically", type="primary", disabled=not remaining):
+            progress = st.progress(completed / max(len(chapter_plan), 1), text="Preparing the next section...")
+            status = st.empty()
+            for idx, item in enumerate(chapter_plan, 1):
+                title = item.get("title", f"Chapter {idx}")
+                if title in project.get("chapters", {}):
+                    continue
+                status.info(f"Writing section {idx} of {len(chapter_plan)}: {title}")
+                chapter_prompt = f"""
+Write the complete, detailed academic section named "{title}" as part of a larger
+research paper. Do not write a mere outline or bullet-point draft.
+
+TOPIC: {config['topic']}
+SCOPE: {config.get('period') or 'Use the scope established in the blueprint'}
+OVERALL LENGTH: {LENGTHS[config['length']]}
+RESEARCH DEPTH: {DEPTHS[config['depth']]}
 LANGUAGE: {config['language']}
 CITATION STYLE: {config['citation']}
-CHAPTER: {chapter_title}
-INSTRUCTIONS: {chapter_instruction or 'Follow the research plan.'}
+SECTION PURPOSE: {item.get('purpose', 'Develop the topic according to the blueprint.')}
 
-RESEARCH BLUEPRINT:
+BLUEPRINT:
 {project['plan']}
 
-AVAILABLE SOURCE RECORDS:
+AVAILABLE SOURCE RECORDS (metadata and abstracts only unless access is explicitly verified):
 {_source_digest(project.get('records', []))}
 
-Writing requirements:
-- Write in connected scholarly prose with informative headings and subsections.
-- Develop context, evidence, analysis, and competing interpretations; avoid superficial summaries.
-- Use [S#] only when the supplied record actually supports the point. Never invent a source, quotation, page number, or specific finding.
-- If the metadata/abstract does not establish a claim, qualify it and identify what original text or archival evidence must be checked.
-- Clearly separate established evidence, interpretation, and unresolved questions.
-- Include a short chapter conclusion and specific research gaps.
-- Do not claim that listed links or abstracts have been read as full texts.
-- Make this chapter proportionate to the overall requested length; comprehensive projects should be developed in depth, not compressed.
+ALREADY WRITTEN SECTIONS:
+{json.dumps(list(project.get('chapters', {}).keys()), ensure_ascii=False)}
+
+Requirements:
+- Produce connected, substantial scholarly prose with logical subsections and analysis.
+- Develop historical/intellectual context, evidence, causal reasoning and competing interpretations.
+- Use source markers [S1], [S2] only for claims genuinely supported by the supplied record.
+- Never fabricate quotations, page numbers, archival call numbers, facts or citations.
+- Explicitly mark claims that require checking against original full texts or archival documents.
+- Do not repeat other sections; maintain continuity and cross-reference earlier arguments where relevant.
+- Explain disagreements, evidence limitations and unanswered questions.
+- End with a concise section conclusion and transition to the next section.
+- Follow the requested length proportionately. Comprehensive research must not be artificially compressed.
 """
-        try:
-            with st.spinner("Researching and drafting the chapter..."):
-                draft = _ask_ai(prompt, get_secret)
-            project.setdefault("chapters", {})[chapter_title.strip()] = draft
-            st.session_state["academic_studio_project"] = project
-            st.success("Chapter draft added to the project.")
-        except Exception as exc:
-            st.error(f"Chapter drafting failed: {exc}")
+                try:
+                    draft = _ask_ai(chapter_prompt, get_secret)
+                    project.setdefault("chapters", {})[title] = draft
+                    project["last_completed_section"] = title
+                    st.session_state["academic_studio_project"] = project
+                    # Persist after every section so a long paper can be resumed.
+                    save_project(
+                        (config["topic"][:55] + " - Research"),
+                        {
+                            "project_type": "academic_research_studio",
+                            "academic_studio": project,
+                            "saved_at": datetime.now(timezone.utc).isoformat(),
+                        },
+                    )
+                    done = len(project["chapters"])
+                    progress.progress(done / max(len(chapter_plan), 1), text=f"{done} of {len(chapter_plan)} sections drafted and saved")
+                except Exception as exc:
+                    st.error(f"Stopped at section '{title}': {exc}. Completed sections have been retained; press the generate button again to continue.")
+                    break
+            status.success("Automatic drafting pass finished. Review the sections and continue if any remain.")
+            st.rerun()
+
+        with st.expander("Add an extra section manually", expanded=False):
+            extra_title = st.text_input("Additional section title", key="studio_extra_title")
+            extra_instruction = st.text_area("What should it cover?", key="studio_extra_instruction")
+            if st.button("Draft additional section", disabled=not extra_title.strip()):
+                extra_prompt = f"""
+Write a detailed academic section titled "{extra_title}" for {config['topic']}.
+Language: {config['language']}. Citation style: {config['citation']}.
+Purpose/instructions: {extra_instruction}
+Blueprint: {project['plan']}
+Sources: {_source_digest(project.get('records', []))}
+Use only supported [S#] citations. Do not invent sources, quotations, facts or page numbers.
+Write analytical prose, identify evidence gaps, and distinguish established evidence from interpretation.
+"""
+                try:
+                    draft = _ask_ai(extra_prompt, get_secret)
+                    project.setdefault("chapters", {})[extra_title.strip()] = draft
+                    st.session_state["academic_studio_project"] = project
+                    st.success("Additional section drafted.")
+                except Exception as exc:
+                    st.error(f"Section drafting failed: {exc}")
+    else:
+        st.caption("Create the automatic chapter sequence first. The app will derive it from the research blueprint; you do not need to invent chapter titles.")
 
     chapters = project.get("chapters", {})
     if chapters:
