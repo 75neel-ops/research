@@ -821,6 +821,7 @@ Write analytical prose, identify evidence gaps, and distinguish established evid
         st.markdown("#### Completed chapter drafts")
         for title, draft in chapters.items():
             with st.expander(title, expanded=False):
+                st.caption(f"Chapter length: {_word_count(draft):,} words")
                 st.markdown(draft)
                 if st.button("Remove this draft", key="remove_" + str(abs(hash(title)))):
                     del project["chapters"][title]
