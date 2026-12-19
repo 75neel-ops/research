@@ -103,7 +103,7 @@ def _strip_repeated_chapter_title(title, draft):
     if not text:
         return text
     first = text.splitlines()[0].strip()
-    heading = re.match(r"^#{1,6}\\s+(.+?)\\s*#*\\s*$", first)
+    heading = re.match(r"^#{1,6}\s+(.+?)\s*#*\s*$", first)
     if heading:
         shown = re.sub(r"[*_\`]", "", heading.group(1)).strip().casefold()
         expected = re.sub(r"[*_\`]", "", str(title)).strip().casefold()
