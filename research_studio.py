@@ -129,6 +129,102 @@ def _download_source_text(record):
         return "", "Full-text retrieval failed: " + str(exc)[:220]
 
 
+def _search_books_and_archives(query, limit=20):
+    """Search Open Library books and Internet Archive digitized text records."""
+    results = []
+    try:
+        response = requests.get(
+            "https://openlibrary.org/search.json",
+            params={"q": query, "limit": limit, "fields": "key,title,author_name,first_publish_year,edition_count,subject"},
+            timeout=35,
+        )
+        response.raise_for_status()
+        for item in response.json().get("docs", []):
+            key = item.get("key", "")
+            title = item.get("title", "")
+            authors = ", ".join(item.get("author_name", [])[:5])
+            subjects = ", ".join(item.get("subject", [])[:8])
+            if not title:
+                continue
+            results.append({
+                "title": title,
+                "authors": authors,
+                "year": str(item.get("first_publish_year", "")),
+                "abstract": "Open Library catalogue entry. Subjects: " + subjects,
+                "url": "https://openlibrary.org" + key if key else "",
+                "full_text_url": "",
+                "database": "Open Library",
+                "access_status": "Book catalogue metadata; full text not established.",
+                "record_type": "Book catalogue record",
+            })
+    except Exception as exc:
+        results.append({"title": "Open Library search notice", "abstract": str(exc)[:200], "database": "Open Library", "access_status": "Search unavailable"})
+    try:
+        response = requests.get(
+            "https://archive.org/advancedsearch.php",
+            params={
+                "q": f'({query}) AND mediatype:texts',
+                "fl[]": ["identifier", "title", "date", "creator", "description"],
+                "rows": limit, "page": 1, "output": "json", "sort[]": "score desc",
+            },
+            timeout=45,
+        )
+        response.raise_for_status()
+        docs = response.json().get("response", {}).get("docs", [])
+        for item in docs:
+            identifier = item.get("identifier", "")
+            title = item.get("title", "")
+            if not identifier or not title:
+                continue
+            creator = item.get("creator", "")
+            if isinstance(creator, list):
+                creator = ", ".join(str(x) for x in creator)
+            description = item.get("description", "")
+            if isinstance(description, list):
+                description = " ".join(str(x) for x in description)
+            results.append({
+                "title": title,
+                "authors": str(creator),
+                "year": str(item.get("date", "")),
+                "abstract": str(description)[:3000],
+                "url": f"https://archive.org/details/{identifier}",
+                "full_text_url": f"https://archive.org/metadata/{identifier}",
+                "database": "Internet Archive",
+                "access_status": "Digitized item catalogue record; downloadable files must be checked.",
+                "record_type": "Digitized book / archive record",
+            })
+    except Exception as exc:
+        results.append({"title": "Internet Archive search notice", "abstract": str(exc)[:200], "database": "Internet Archive", "access_status": "Search unavailable"})
+    return results
+
+
+def _resolve_archive_download(metadata_url):
+    """Resolve an Internet Archive metadata URL to an actual text/PDF file."""
+    try:
+        response = requests.get(metadata_url, timeout=30)
+        response.raise_for_status()
+        data = response.json()
+        files = data.get("files", [])
+        # Prefer OCR/plain text; PDF is the fallback.
+        ranked = sorted(
+            files,
+            key=lambda f: (
+                0 if str(f.get("name", "")).lower().endswith(("_djvu.txt", "_text.pdf", ".txt")) else
+                1 if str(f.get("name", "")).lower().endswith(".pdf") else 2
+            ),
+        )
+        for item in ranked:
+            name = item.get("name", "")
+            if name.lower().endswith((".txt", ".pdf")) and not name.lower().endswith("_scandata.xml"):
+                identifier = data.get("metadata", {}).get("identifier", "")
+                if identifier and name:
+                    from urllib.parse import quote
+                    return f"https://archive.org/download/{quote(identifier)}/{quote(name)}"
+    except Exception:
+        return ""
+    return ""
+
+
 def _evidence_digest(project):
     blocks = []
     for i, item in enumerate(project.get("evidence", []), 1):
