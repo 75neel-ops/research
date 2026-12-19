@@ -281,11 +281,28 @@ Rules: cite supplied records only as [S1], [S2], etc. Do not fabricate reference
         "This stage attempts to download open full-text documents and extract their contents. "
         "It then analyses the extracted text, rather than relying only on catalogue descriptions."
     )
+    manual_urls = st.text_area(
+        "Additional primary-source / document URLs (optional, one per line)",
+        placeholder="Paste publicly accessible PDF or web-document links here...",
+        key="studio_manual_source_urls",
+        height=75,
+    )
     if st.button("📖 Retrieve full texts and build evidence analysis", type="primary"):
         candidates = [
             (idx, record) for idx, record in enumerate(project.get("records", []), 1)
             if record.get("full_text_url")
         ][:12]
+        next_index = len(project.get("records", [])) + 1
+        for raw_url in manual_urls.splitlines():
+            url = raw_url.strip()
+            if url.startswith("https://") or url.startswith("http://"):
+                candidates.append((next_index, {
+                    "title": url.rsplit("/", 1)[-1] or f"User supplied document {next_index}",
+                    "full_text_url": url,
+                    "url": url,
+                }))
+                next_index += 1
+        candidates = candidates[:15]
         if not candidates:
             st.warning(
                 "The search results contain no direct full-text links. The app cannot "
@@ -413,7 +430,7 @@ BLUEPRINT:
         completed = len(chapters)
         st.progress(completed / max(len(chapter_plan), 1), text=f"{completed} of {len(chapter_plan)} sections drafted")
 
-        if st.button("📚 Generate complete paper automatically", type="primary", disabled=not remaining):
+        if st.button("📚 Generate complete paper automatically", type="primary", disabled=(not remaining or not any(x.get("text_extracted") for x in project.get("evidence", [])))):
             progress = st.progress(completed / max(len(chapter_plan), 1), text="Preparing the next section...")
             status = st.empty()
             for idx, item in enumerate(chapter_plan, 1):
@@ -436,8 +453,11 @@ SECTION PURPOSE: {item.get('purpose', 'Develop the topic according to the bluepr
 BLUEPRINT:
 {project['plan']}
 
-AVAILABLE SOURCE RECORDS (metadata and abstracts only unless access is explicitly verified):
+AVAILABLE SOURCE RECORDS:
 {_source_digest(project.get('records', []))}
+
+SOURCE-BY-SOURCE EVIDENCE ANALYSIS FROM RETRIEVED DOCUMENT TEXT:
+{_evidence_digest(project)}
 
 ALREADY WRITTEN SECTIONS:
 {json.dumps(list(project.get('chapters', {}).keys()), ensure_ascii=False)}
@@ -497,6 +517,8 @@ Write analytical prose, identify evidence gaps, and distinguish established evid
                     st.error(f"Section drafting failed: {exc}")
     else:
         st.caption("Create the automatic chapter sequence first. The app will derive it from the research blueprint; you do not need to invent chapter titles.")
+    if not any(x.get("text_extracted") for x in project.get("evidence", [])):
+        st.warning("Automatic full-paper drafting is locked until at least one document's actual text has been retrieved and examined. Add accessible source URLs above if the database records do not provide full-text links.")
 
     chapters = project.get("chapters", {})
     if chapters:
