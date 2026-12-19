@@ -191,13 +191,22 @@ def render_research_studio(searchers, deduplicate, get_secret, save_project):
             st.error("Please enter a research topic.")
             return
         records, outcomes = [], {}
+        try:
+            search_queries = _expand_search_queries(topic.strip(), get_secret)
+        except Exception:
+            search_queries = [topic.strip()]
+        search_queries = list(dict.fromkeys([topic.strip()] + search_queries))
         for name in ("OpenAlex", "Crossref", "DOAJ", "DataCite", "arXiv"):
-            try:
-                found = searchers[name](topic.strip(), 1800, 2100, int(limit))
-                records.extend(found)
-                outcomes[name] = len(found)
-            except Exception as exc:
-                outcomes[name] = "Unavailable: " + str(exc)[:140]
+            source_count = 0
+            failures = []
+            for search_query in search_queries:
+                try:
+                    found = searchers[name](search_query, 1800, 2100, int(limit))
+                    records.extend(found)
+                    source_count += len(found)
+                except Exception as exc:
+                    failures.append(str(exc)[:100])
+            outcomes[name] = source_count if not failures else f"{source_count} records; {len(failures)} query errors"
         records = deduplicate(records)
         if not records:
             st.warning("No source records were retrieved. Check the topic or try again; the plan can still be created, but it will be marked as having no retrieved sources.")
