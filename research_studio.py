@@ -96,6 +96,22 @@ def _word_count(text):
     return len((text or "").split())
 
 
+def _strip_repeated_chapter_title(title, draft):
+    """Remove a leading Markdown heading that repeats the chapter title."""
+    import re
+    text = (draft or "").lstrip()
+    if not text:
+        return text
+    first = text.splitlines()[0].strip()
+    heading = re.match(r"^#{1,6}\\s+(.+?)\\s*#*\\s*$", first)
+    if heading:
+        shown = re.sub(r"[*_\`]", "", heading.group(1)).strip().casefold()
+        expected = re.sub(r"[*_\`]", "", str(title)).strip().casefold()
+        if shown == expected:
+            text = "\\n".join(text.splitlines()[1:]).lstrip()
+    return text
+
+
 def _chapter_word_targets(length):
     """Per-section minimum and target; targets are not a paper-wide cap."""
     if length.startswith("Short"):
@@ -863,17 +879,20 @@ Write analytical prose, identify evidence gaps, and distinguish established evid
     if chapters:
         st.markdown("#### Completed chapter drafts")
         for title, draft in chapters.items():
+            clean_draft = _strip_repeated_chapter_title(title, draft)
             with st.expander(title, expanded=False):
-                st.caption(f"Chapter length: {_word_count(draft):,} words")
-                st.markdown(draft)
+                st.caption(f"Chapter length: {_word_count(clean_draft):,} words")
+                st.markdown(clean_draft)
                 if st.button("Remove this draft", key="remove_" + str(abs(hash(title)))):
                     del project["chapters"][title]
                     st.session_state["academic_studio_project"] = project
                     st.rerun()
 
-    compiled = [f"# {config['topic']}", project.get("plan", ""), ""]
+    # Keep the blueprint in the planning workspace, not in the compiled paper:
+    # it often repeats background/introductory prose developed again in chapters.
+    compiled = [f"# {config['topic']}", ""]
     for title, draft in chapters.items():
-        compiled.extend([f"## {title}", draft, ""])
+        compiled.extend([f"## {title}", _strip_repeated_chapter_title(title, draft), ""])
     if project.get("records"):
         compiled.append("## Retrieved source records")
         for i, r in enumerate(project["records"], 1):
