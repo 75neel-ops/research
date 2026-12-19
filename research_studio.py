@@ -276,6 +276,89 @@ Rules: cite supplied records only as [S1], [S2], etc. Do not fabricate reference
     with st.expander("Research blueprint", expanded=True):
         st.markdown(project.get("plan", ""))
 
+    st.subheader("Stage 2 — Retrieve and examine actual source documents")
+    st.write(
+        "This stage attempts to download open full-text documents and extract their contents. "
+        "It then analyses the extracted text, rather than relying only on catalogue descriptions."
+    )
+    if st.button("📖 Retrieve full texts and build evidence analysis", type="primary"):
+        candidates = [
+            (idx, record) for idx, record in enumerate(project.get("records", []), 1)
+            if record.get("full_text_url")
+        ][:12]
+        if not candidates:
+            st.warning(
+                "The search results contain no direct full-text links. The app cannot "
+                "claim to have examined full texts. Search results need broader open-access "
+                "coverage or manually supplied document URLs."
+            )
+        else:
+            project["evidence"] = []
+            bar = st.progress(0, text="Retrieving source documents...")
+            status = st.empty()
+            for pos, (source_index, record) in enumerate(candidates, 1):
+                status.info(f"Opening source {pos} of {len(candidates)}: {record.get('title', 'Untitled')}")
+                extracted, access_note = _download_source_text(record)
+                analysis = ""
+                if extracted:
+                    evidence_prompt = f"""
+Analyse the following extracted source text for the research project:
+TOPIC: {config['topic']}
+SOURCE ID: [S{source_index}]
+TITLE: {record.get('title')}
+AUTHOR/YEAR: {record.get('authors')} / {record.get('year')}
+DOCUMENT TEXT (extracted; may be incomplete):
+{extracted[:16000]}
+
+Return a structured evidence note with:
+1. What this source actually investigates or documents.
+2. Main arguments/findings explicitly present in the supplied text.
+3. Specific evidence, examples, dates, cases or data stated in the text.
+4. Methods and source base, if stated.
+5. How it relates to the research question.
+6. Limitations, bias, missing context or extraction uncertainty.
+7. Claims it can support and claims it cannot support.
+8. Useful short exact quotations only if they appear verbatim in the supplied text; otherwise no quotations.
+Do not infer details absent from the text. Clearly say if the extract is incomplete.
+"""
+                    try:
+                        analysis = _ask_ai(evidence_prompt, get_secret)
+                    except Exception as exc:
+                        analysis = "Analysis failed: " + str(exc)[:250]
+                project["evidence"].append({
+                    "source_index": source_index,
+                    "title": record.get("title", "Untitled"),
+                    "access_note": access_note,
+                    "analysis": analysis,
+                    "text_extracted": bool(extracted),
+                    "characters_examined": len(extracted),
+                })
+                st.session_state["academic_studio_project"] = project
+                bar.progress(pos / len(candidates), text=f"{pos} of {len(candidates)} source documents processed")
+            project["evidence_reviewed_at"] = datetime.now(timezone.utc).isoformat()
+            st.session_state["academic_studio_project"] = project
+            try:
+                save_project(config["topic"][:55] + " - Research", {
+                    "project_type": "academic_research_studio",
+                    "academic_studio": project,
+                    "saved_at": datetime.now(timezone.utc).isoformat(),
+                })
+            except Exception as exc:
+                st.warning("Evidence analysis is in this session but could not be saved: " + str(exc)[:180])
+            status.success("Document retrieval and evidence analysis pass completed.")
+
+    evidence = project.get("evidence", [])
+    if evidence:
+        extracted_count = sum(1 for item in evidence if item.get("text_extracted"))
+        st.metric("Documents with extractable full text", f"{extracted_count} / {len(evidence)}")
+        with st.expander("Read the evidence analysis", expanded=True):
+            for item in evidence:
+                st.markdown(f"**[S{item.get('source_index')}] {item.get('title')}**")
+                st.caption(f"{item.get('access_note')} · {item.get('characters_examined', 0):,} characters extracted")
+                st.markdown(item.get("analysis") or "No analysis available.")
+    else:
+        st.warning("No full-text evidence has been examined yet. Chapter generation should not be treated as completed research.")
+
     st.subheader("Complete research-paper generation")
     st.write(
         "The app can now build a chapter sequence from the approved research blueprint "
