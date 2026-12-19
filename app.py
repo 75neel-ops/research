@@ -10,12 +10,6 @@ import pandas as pd
 import requests
 import streamlit as st
 from research_studio import render_research_studio
-st.set_page_config(
-    page_title="Research Assistant",
-    page_icon="research-assistant-icon.png",
-)
-
-
 # ---------------------------------------------------------------------
 # App configuration
 # ---------------------------------------------------------------------
