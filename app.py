@@ -9,6 +9,7 @@ from urllib.parse import quote
 import pandas as pd
 import requests
 import streamlit as st
+from research_studio import render_research_studio
 st.set_page_config(
     page_title="Research Assistant",
     page_icon="research-assistant-icon.png",
@@ -2074,9 +2075,29 @@ st.info(
     "readable, or freely accessible."
 )
 
-paper_tab, corporate_tab, archaeology_tab, science_tab, newspaper_tab = (
-    st.tabs(CATEGORIES)
+studio_tab, paper_tab, corporate_tab, archaeology_tab, science_tab, newspaper_tab = (
+    st.tabs(["Advanced Research Studio"] + CATEGORIES)
 )
+
+
+# ---------------------------------------------------------------------
+# Advanced Academic Research Studio
+# ---------------------------------------------------------------------
+
+with studio_tab:
+    studio_searchers = {
+        "OpenAlex": search_openalex,
+        "Crossref": search_crossref,
+        "DOAJ": search_doaj,
+        "DataCite": search_datacite,
+        "arXiv": search_arxiv,
+    }
+    render_research_studio(
+        studio_searchers,
+        deduplicate,
+        get_secret,
+        save_project,
+    )
 
 
 # ---------------------------------------------------------------------
