@@ -72,6 +72,91 @@ def _source_digest(records, max_records=45):
     return "\n\n".join(blocks) or "No source records were retrieved."
 
 
+class _VisibleTextParser(__import__("html.parser", fromlist=["HTMLParser"]).HTMLParser):
+    """Extract readable text from HTML while ignoring scripts and styles."""
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self.skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() in ("script", "style", "noscript", "svg"):
+            self.skip += 1
+
+    def handle_endtag(self, tag):
+        if tag.lower() in ("script", "style", "noscript", "svg") and self.skip:
+            self.skip -= 1
+
+    def handle_data(self, data):
+        if not self.skip and data.strip():
+            self.parts.append(data.strip())
+
+
+def _download_source_text(record):
+    """Fetch and extract actual document text where an open link permits it."""
+    import io
+    from pypdf import PdfReader
+
+    url = record.get("full_text_url") or ""
+    if not url:
+        return "", "No full-text URL supplied by the catalogue."
+    try:
+        response = requests.get(
+            url,
+            headers={"User-Agent": "AcademicResearchStudio/1.0 (research access)"},
+            timeout=(15, 45),
+            allow_redirects=True,
+        )
+        response.raise_for_status()
+        content_type = response.headers.get("Content-Type", "").lower()
+        payload = response.content
+        if "pdf" in content_type or payload[:4] == b"%PDF" or url.lower().split("?")[0].endswith(".pdf"):
+            reader = PdfReader(io.BytesIO(payload))
+            pages = []
+            for page in reader.pages[:35]:
+                pages.append(page.extract_text() or "")
+            text = "\\n".join(pages)
+            if not text.strip():
+                return "", "PDF downloaded, but no extractable text was found (possibly scanned)."
+            return text[:24000], f"PDF downloaded; text extracted from up to {min(len(reader.pages), 35)} pages."
+        parser = _VisibleTextParser()
+        parser.feed(response.text)
+        text = " ".join(parser.parts)
+        if len(text) < 500:
+            return "", "Page opened, but too little readable text was extracted."
+        return text[:24000], "Web document downloaded; visible page text extracted."
+    except Exception as exc:
+        return "", "Full-text retrieval failed: " + str(exc)[:220]
+
+
+def _evidence_digest(project):
+    blocks = []
+    for i, item in enumerate(project.get("evidence", []), 1):
+        blocks.append(
+            f"[E{i}] Source [S{item.get('source_index')}]: {item.get('title')}\\n"
+            f"Access: {item.get('access_note')}\\n"
+            f"Evidence analysis: {item.get('analysis') or 'Not analysed'}"
+        )
+    return "\\n\\n".join(blocks) or "No full-text evidence analysis has been completed."
+
+
+def _expand_search_queries(topic, get_secret):
+    prompt = f"""
+Create 5 distinct, precise academic database search queries for this research topic:
+{topic}
+Return only a JSON array of strings. Cover core concepts, historical/contextual
+terms, alternative terminology, relevant populations/regions, and critical debates.
+Do not add explanations. Avoid overly broad generic queries.
+"""
+    raw = _ask_ai(prompt, get_secret).strip()
+    if raw.startswith("```"):
+        raw = raw.split("\\n", 1)[1].rsplit("```", 1)[0].strip()
+    queries = json.loads(raw)
+    if not isinstance(queries, list):
+        raise ValueError("Search-query expansion did not return a list.")
+    return [str(q).strip() for q in queries if str(q).strip()][:5]
+
+
 def render_research_studio(searchers, deduplicate, get_secret, save_project):
     st.header("🎓 Advanced Academic Research Studio")
     st.write(
