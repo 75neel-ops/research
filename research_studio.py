@@ -229,6 +229,43 @@ def _search_books_and_archives(query, limit=20):
     return results
 
 
+def _search_library_of_congress(query, limit=20):
+    """Search Library of Congress digitized collections and catalogue records."""
+    response = requests.get(
+        "https://www.loc.gov/search/",
+        params={"fo": "json", "q": query, "c": limit},
+        headers={"User-Agent": "AcademicResearchStudio/1.0"},
+        timeout=40,
+    )
+    response.raise_for_status()
+    results = []
+    for item in response.json().get("results", []):
+        title = item.get("title", "")
+        descriptions = item.get("description") or []
+        if isinstance(descriptions, str):
+            descriptions = [descriptions]
+        resource_url = ""
+        resources = item.get("resources") or []
+        if resources and isinstance(resources[0], dict):
+            resource_url = resources[0].get("url") or resources[0].get("image_url") or ""
+        formats = item.get("online_format") or []
+        if not resource_url and formats:
+            first = formats[0]
+            resource_url = first.get("url", "") if isinstance(first, dict) else (first if isinstance(first, str) else "")
+        results.append({
+            "title": title or "Untitled Library of Congress item",
+            "authors": ", ".join(item.get("contributor", [])[:5]) if isinstance(item.get("contributor"), list) else str(item.get("contributor", "")),
+            "year": str(item.get("date", "")),
+            "abstract": " ".join(str(x) for x in descriptions),
+            "url": item.get("url", ""),
+            "full_text_url": resource_url,
+            "database": "Library of Congress",
+            "access_status": "Digitized collection/catalogue record; online resource requires access check.",
+            "record_type": "Archive / primary-source catalogue record",
+        })
+    return results
+
+
 def _resolve_archive_download(metadata_url):
     """Resolve an Internet Archive metadata URL to an actual text/PDF file."""
     try:
@@ -339,6 +376,14 @@ def render_research_studio(searchers, deduplicate, get_secret, save_project):
             book_archive_records.extend(_search_books_and_archives(search_query, int(limit)))
         records.extend(book_archive_records)
         outcomes["Open Library / Internet Archive"] = len(book_archive_records)
+        loc_records = []
+        for search_query in search_queries[:3]:
+            try:
+                loc_records.extend(_search_library_of_congress(search_query, int(limit)))
+            except Exception:
+                pass
+        records.extend(loc_records)
+        outcomes["Library of Congress"] = len(loc_records)
         records = deduplicate(records)
         if not records:
             st.warning("No source records were retrieved. Check the topic or try again; the plan can still be created, but it will be marked as having no retrieved sources.")
