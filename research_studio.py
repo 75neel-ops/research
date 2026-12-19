@@ -58,6 +58,62 @@ def _ask_ai(prompt, get_secret):
     raise RuntimeError("Add OPENAI_API_KEY or GEMINI_API_KEY in Streamlit Secrets.")
 
 
+def _word_count(text):
+    return len((text or "").split())
+
+
+def _chapter_word_targets(length):
+    """Per-section minimum and target; targets are not a paper-wide cap."""
+    if length.startswith("Short"):
+        return 350, 550
+    if length.startswith("Standard"):
+        return 650, 900
+    if length.startswith("Elaborated"):
+        return 1000, 1400
+    return 1400, 1900
+
+
+def _expand_short_chapter(title, draft, minimum, target, config, project, get_secret):
+    """Ask the model to deepen an under-length section without padding or invented evidence."""
+    current = _word_count(draft)
+    if current >= minimum:
+        return draft
+    prompt = f"""
+The following academic chapter is substantially shorter than required.
+Rewrite and expand it into a complete, detailed chapter of approximately {target}
+words, and do not return fewer than {minimum} words unless the available evidence
+genuinely cannot support further analysis. This is a scholarly chapter, not a summary.
+
+PROJECT: {config['topic']}
+CHAPTER: {title}
+LANGUAGE: {config['language']}
+RESEARCH DEPTH: {DEPTHS[config['depth']]}
+CITATION STYLE: {config['citation']}
+CURRENT DRAFT: {current} words
+REQUIRED: at least {minimum} words; target approximately {target} words.
+
+SOURCE EVIDENCE:
+{_evidence_digest(project)}
+
+CURRENT CHAPTER:
+{draft}
+
+Expand with substantial connected prose and meaningful subsections:
+- historical / conceptual context and definitions;
+- close examination of the evidence and what each source establishes;
+- comparison of sources, interpretations and disagreements;
+- causes, consequences, chronology and relevant examples where supported;
+- critical evaluation, counterarguments and limitations;
+- analytical synthesis, not repetitive filler.
+Use only evidence actually present in the supplied material. Do not invent facts,
+quotations, page references, archival identifiers or citations. If evidence is
+insufficient for a requested subsection, explicitly identify the gap rather than
+fabricating detail. Preserve and improve the chapter's argument and coherence.
+Return the complete expanded chapter, not a description of changes.
+"""
+    return _ask_ai(prompt, get_secret)
+
+
 def _source_digest(records, max_records=45):
     blocks = []
     for i, r in enumerate(records[:max_records], 1):
@@ -607,6 +663,11 @@ BLUEPRINT:
         completed = len(chapters)
         st.progress(completed / max(len(chapter_plan), 1), text=f"{completed} of {len(chapter_plan)} sections drafted")
 
+        minimum_words, target_words = _chapter_word_targets(config["length"])
+        st.info(
+            f"Chapter length control: at least {minimum_words:,} words per section; "
+            f"target approximately {target_words:,} words. Short sections are automatically expanded."
+        )
         if st.button("📚 Generate complete paper automatically", type="primary", disabled=(not remaining or not any(x.get("text_extracted") for x in project.get("evidence", [])))):
             progress = st.progress(completed / max(len(chapter_plan), 1), text="Preparing the next section...")
             status = st.empty()
@@ -614,10 +675,16 @@ BLUEPRINT:
                 title = item.get("title", f"Chapter {idx}")
                 if title in project.get("chapters", {}):
                     continue
-                status.info(f"Writing section {idx} of {len(chapter_plan)}: {title}")
+                status.info(f"Writing section {idx} of {len(chapter_plan)}: {title} (target about {target_words:,} words)")
                 chapter_prompt = f"""
-Write the complete, detailed academic section named "{title}" as part of a larger
-research paper. Do not write a mere outline or bullet-point draft.
+Write a FULL-LENGTH, deeply developed academic chapter titled "{title}".
+This must be a substantial chapter in a serious research paper, not an outline,
+brief note, textbook summary or one-line answer.
+
+MANDATORY LENGTH: at least {minimum_words} words; aim for approximately {target_words} words.
+Do not stop after a few short paragraphs. Develop each major subsection in detail.
+If the evidence base cannot support the target, explain precisely which evidence is
+missing; do not fill the gap with invented information.
 
 TOPIC: {config['topic']}
 SCOPE: {config.get('period') or 'Use the scope established in the blueprint'}
@@ -639,23 +706,40 @@ SOURCE-BY-SOURCE EVIDENCE ANALYSIS FROM RETRIEVED DOCUMENT TEXT:
 ALREADY WRITTEN SECTIONS:
 {json.dumps(list(project.get('chapters', {}).keys()), ensure_ascii=False)}
 
-Requirements:
-- Produce connected, substantial scholarly prose with logical subsections and analysis.
-- Develop historical/intellectual context, evidence, causal reasoning and competing interpretations.
-- Use source markers [S1], [S2] only for claims genuinely supported by the supplied record.
-- Never fabricate quotations, page numbers, archival call numbers, facts or citations.
-- Explicitly mark claims that require checking against original full texts or archival documents.
-- Do not repeat other sections; maintain continuity and cross-reference earlier arguments where relevant.
-- Explain disagreements, evidence limitations and unanswered questions.
-- End with a concise section conclusion and transition to the next section.
-- Follow the requested length proportionately. Comprehensive research must not be artificially compressed.
+Required chapter architecture:
+1. Introduce the precise issue, historical/conceptual setting and analytical argument.
+2. Develop several substantial, logically ordered subsections.
+3. Examine evidence and source contributions in detail.
+4. Compare interpretations and address counterarguments.
+5. Explain chronology, causes, consequences and relevant examples where supported.
+6. Evaluate source reliability, bias, gaps and limits.
+7. Synthesize the findings and provide a developed chapter conclusion.
+
+Use source markers [S#] only for claims genuinely supported by the source record or
+the extracted evidence analysis. Never fabricate quotations, page numbers, archival
+call numbers, facts or citations. Explicitly mark claims requiring original-source
+verification. Avoid repetition and maintain continuity with other chapters.
 """
                 try:
                     draft = _ask_ai(chapter_prompt, get_secret)
+                    # Enforce a minimum length with an evidence-led expansion pass.
+                    for attempt in range(2):
+                        count = _word_count(draft)
+                        if count >= minimum_words:
+                            break
+                        status.warning(
+                            f"{title}: first draft has {count:,} words; expanding "
+                            f"(minimum {minimum_words:,}, target {target_words:,})."
+                        )
+                        draft = _expand_short_chapter(
+                            title, draft, minimum_words, target_words,
+                            config, project, get_secret
+                        )
+                    final_count = _word_count(draft)
                     project.setdefault("chapters", {})[title] = draft
+                    project.setdefault("chapter_word_counts", {})[title] = final_count
                     project["last_completed_section"] = title
                     st.session_state["academic_studio_project"] = project
-                    # Persist after every section so a long paper can be resumed.
                     save_project(
                         (config["topic"][:55] + " - Research"),
                         {
@@ -666,10 +750,45 @@ Requirements:
                     )
                     done = len(project["chapters"])
                     progress.progress(done / max(len(chapter_plan), 1), text=f"{done} of {len(chapter_plan)} sections drafted and saved")
+                    if final_count < minimum_words:
+                        status.warning(
+                            f"{title} was saved at {final_count:,} words, below the "
+                            f"{minimum_words:,}-word target. The available evidence or model output "
+                            "may be limiting; review and expand this section before submission."
+                        )
+                    else:
+                        status.success(f"{title}: {final_count:,} words drafted and saved.")
                 except Exception as exc:
                     st.error(f"Stopped at section '{title}': {exc}. Completed sections have been retained; press the generate button again to continue.")
                     break
             status.success("Automatic drafting pass finished. Review the sections and continue if any remain.")
+            st.rerun()
+
+        existing_short = [
+            title for title, draft in project.get("chapters", {}).items()
+            if _word_count(draft) < minimum_words
+        ]
+        if existing_short and st.button(
+            f"🛠️ Expand {len(existing_short)} existing short chapter(s)",
+            type="secondary"
+        ):
+            bar = st.progress(0, text="Expanding existing short chapters...")
+            for pos, title in enumerate(existing_short, 1):
+                status.info(f"Expanding {title}...")
+                expanded = _expand_short_chapter(
+                    title, project["chapters"][title], minimum_words,
+                    target_words, config, project, get_secret
+                )
+                project["chapters"][title] = expanded
+                project.setdefault("chapter_word_counts", {})[title] = _word_count(expanded)
+                st.session_state["academic_studio_project"] = project
+                save_project(
+                    (config["topic"][:55] + " - Research"),
+                    {"project_type": "academic_research_studio", "academic_studio": project,
+                     "saved_at": datetime.now(timezone.utc).isoformat()},
+                )
+                bar.progress(pos / len(existing_short), text=f"{pos} of {len(existing_short)} chapters expanded and saved")
+            st.success("Expansion pass completed. Check the updated chapter word counts.")
             st.rerun()
 
         with st.expander("Add an extra section manually", expanded=False):
