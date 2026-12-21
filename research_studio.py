@@ -338,6 +338,71 @@ def _search_books_and_archives(query, limit=20):
     return results
 
 
+
+def _search_news_and_lectures(query, limit=20):
+    """Discover global newspaper/magazine coverage and recorded lectures."""
+    results = []
+    try:
+        response = requests.get(
+            "https://api.gdeltproject.org/api/v2/doc/doc",
+            params={"query": query, "mode": "ArtList", "format": "json",
+                    "maxrecords": min(max(int(limit), 5), 50), "sort": "HybridRel"},
+            headers={"User-Agent": "AcademicResearchStudio/1.0"},
+            timeout=35,
+        )
+        response.raise_for_status()
+        for item in response.json().get("articles", []):
+            url = item.get("url", "")
+            if not item.get("title") or not url:
+                continue
+            results.append({
+                "title": item.get("title", "Untitled news article"),
+                "authors": item.get("authors") or "Not listed",
+                "year": (item.get("seendate") or "")[:4],
+                "abstract": "News-index record from " + str(item.get("domain") or "publisher") + ". Open the original article to examine its complete reporting and context.",
+                "url": url, "full_text_url": url,
+                "database": "GDELT global news index",
+                "access_status": "News article discovered; original page must be opened and readable text extracted.",
+                "record_type": "Newspaper / magazine article",
+            })
+    except Exception as exc:
+        results.append({"title": "GDELT news search notice", "abstract": str(exc)[:200],
+                        "database": "GDELT", "access_status": "Search unavailable"})
+    try:
+        response = requests.get(
+            "https://archive.org/advancedsearch.php",
+            params={"q": f"({query}) AND mediatype:audio",
+                    "fl[]": ["identifier", "title", "date", "creator", "description"],
+                    "rows": min(int(limit), 40), "output": "json", "sort[]": "score desc"},
+            timeout=35,
+        )
+        response.raise_for_status()
+        for item in response.json().get("response", {}).get("docs", []):
+            ident = item.get("identifier", "")
+            if not ident or not item.get("title"):
+                continue
+            creator = item.get("creator", "")
+            if isinstance(creator, list):
+                creator = ", ".join(str(x) for x in creator)
+            desc = item.get("description", "")
+            if isinstance(desc, list):
+                desc = " ".join(str(x) for x in desc)
+            results.append({
+                "title": item.get("title", ""),
+                "authors": str(creator), "year": str(item.get("date", "")),
+                "abstract": str(desc)[:3000],
+                "url": "https://archive.org/details/" + ident,
+                "full_text_url": "",
+                "database": "Internet Archive audio",
+                "access_status": "Audio record discovered; transcript or audio review is required before citing its spoken content.",
+                "record_type": "Lecture / recorded talk / audio",
+            })
+    except Exception as exc:
+        results.append({"title": "Internet Archive audio search notice", "abstract": str(exc)[:200],
+                        "database": "Internet Archive audio", "access_status": "Search unavailable"})
+    return results
+
+
 def _search_library_of_congress(query, limit=20):
     """Search Library of Congress digitized collections and catalogue records."""
     response = requests.get(
@@ -493,6 +558,11 @@ def render_research_studio(searchers, deduplicate, get_secret, save_project):
                 pass
         records.extend(loc_records)
         outcomes["Library of Congress"] = len(loc_records)
+        news_lecture_records = []
+        for search_query in search_queries[:3]:
+            news_lecture_records.extend(_search_news_and_lectures(search_query, int(limit)))
+        records.extend(news_lecture_records)
+        outcomes["Newspapers / magazines / lectures"] = len(news_lecture_records)
         records = deduplicate(records)
         if not records:
             st.warning("No source records were retrieved. Check the topic or try again; the plan can still be created, but it will be marked as having no retrieved sources.")
