@@ -212,7 +212,8 @@ def render_article_studio(searchers, deduplicate, get_secret, save_project):
     config = project["config"]
     records = project.get("records", [])
     academic = st.session_state.get("academic_studio_project", {})
-    evidence = _evidence_digest(academic)
+    from research_studio import _download_source_text
+    evidence = _evidence_digest({"evidence": project.get("evidence", [])})
     low, target, min_sections, max_sections = LENGTHS[config["length"]]
     if config.get("custom_words", 0):
         target = config["custom_words"]
@@ -223,6 +224,55 @@ def render_article_studio(searchers, deduplicate, get_secret, save_project):
     if config["mode"].startswith("Conduct fresh"):
         st.json(st.session_state.get("article_fresh_search_outcomes", {}))
     st.caption("A retrieved catalogue record does not prove that its full text has been examined. News discovery searches global coverage, while book and lecture discovery uses public catalogues and archives; access and geographic coverage vary.")
+
+    if st.button("Retrieve and examine accessible source texts", type="secondary"):
+        candidates = [(i, r) for i, r in enumerate(records, 1) if r.get("full_text_url")][:15]
+        if not candidates:
+            st.warning("No direct full-text URLs are available in the current source set. Open source records manually or add accessible document links in the research workspace.")
+        else:
+            project["evidence"] = []
+            bar = st.progress(0, text="Retrieving source documents...")
+            status = st.empty()
+            for pos, (source_index, record) in enumerate(candidates, 1):
+                status.info("Examining source " + str(pos) + " of " + str(len(candidates)) + ": " + str(record.get("title", "Untitled")))
+                extracted, access_note = _download_source_text(record)
+                analysis = ""
+                if extracted:
+                    evidence_prompt = f"""
+Analyse the extracted source text for this article project.
+TOPIC: {config['topic']}
+SOURCE ID: [S{source_index}]
+TITLE: {record.get('title')}
+AUTHOR / YEAR: {record.get('authors')} / {record.get('year')}
+EXTRACTED TEXT (may be incomplete):
+{extracted[:16000]}
+Explain the source's actual argument or reporting, evidence, dates/examples, methods if stated,
+relevance, bias/limitations, and exactly what claims it can and cannot support.
+Quote only short passages that appear verbatim in the supplied text. Do not invent details.
+State clearly if the extraction is incomplete or the text is an opinion/news report rather than research.
+"""
+                    try:
+                        analysis = _ask_ai(evidence_prompt, get_secret)
+                    except Exception as exc:
+                        analysis = "Analysis failed: " + str(exc)[:200]
+                project["evidence"].append({
+                    "source_index": source_index, "title": record.get("title", "Untitled"),
+                    "access_note": access_note, "analysis": analysis,
+                    "text_extracted": bool(extracted), "characters_examined": len(extracted),
+                })
+                st.session_state["article_studio_project"] = project
+                bar.progress(pos / len(candidates), text=f"{pos} of {len(candidates)} sources processed")
+            status.success("Source examination pass completed.")
+            st.rerun()
+
+    if project.get("evidence"):
+        examined = sum(1 for x in project["evidence"] if x.get("text_extracted"))
+        st.metric("Sources with extracted text", f"{examined} / {len(project['evidence'])}")
+        with st.expander("View source-by-source examination", expanded=False):
+            for item in project["evidence"]:
+                st.markdown("**[S" + str(item.get("source_index")) + "] " + str(item.get("title")) + "**")
+                st.caption(item.get("access_note", ""))
+                st.markdown(item.get("analysis") or "No text analysis available.")
 
     if st.button("Create article structure", type="secondary"):
         prompt = f"""
