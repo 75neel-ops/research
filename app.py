@@ -10,6 +10,7 @@ import pandas as pd
 import requests
 import streamlit as st
 from research_studio import render_research_studio
+from article_studio import render_article_studio
 # ---------------------------------------------------------------------
 # App configuration
 # ---------------------------------------------------------------------
@@ -2069,9 +2070,19 @@ st.info(
     "readable, or freely accessible."
 )
 
-studio_tab, paper_tab, corporate_tab, archaeology_tab, science_tab, newspaper_tab = (
-    st.tabs(["Advanced Research Studio"] + CATEGORIES)
+article_tab, studio_tab, paper_tab, corporate_tab, archaeology_tab, science_tab, newspaper_tab = (
+    st.tabs(["Article Creation Studio", "Advanced Research Studio"] + CATEGORIES)
 )
+
+with article_tab:
+    article_searchers = {
+        "OpenAlex": search_openalex,
+        "Crossref": search_crossref,
+        "DOAJ": search_doaj,
+        "DataCite": search_datacite,
+        "arXiv": search_arxiv,
+    }
+    render_article_studio(article_searchers, deduplicate, get_secret, save_project)
 
 
 # ---------------------------------------------------------------------
