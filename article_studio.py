@@ -41,12 +41,12 @@ def _web_discovery_sources(topic, scope, selected, limit):
     session.headers.update({"User-Agent": "ResearchAssistant/1.0"})
     query = (topic + " " + scope).strip()
 
-    def add(item, kind, url, authors="", year="", venue="", abstract=""):
+    def add(item, kind, url, authors="", year="", venue="", abstract="", full_text_url=""):
         if item and url:
             results.append({"title": str(item), "url": str(url), "doi": "",
                 "authors": str(authors or "Author not listed"), "year": str(year or ""),
                 "venue": str(venue or ""), "abstract": str(abstract or "")[:1800],
-                "source_type": kind, "full_text_url": ""})
+                "source_type": kind, "full_text_url": full_text_url})
 
     if "Newspapers & magazines (India and international)" in selected:
         try:
@@ -81,7 +81,7 @@ def _web_discovery_sources(topic, scope, selected, limit):
                 ident = x.get("identifier", "")
                 add(x.get("title"), "Digitised book / publication",
                     "https://archive.org/details/" + ident if ident else "",
-                    x.get("creator"), x.get("year"), abstract=x.get("description"))
+                    x.get("creator"), x.get("year"), abstract=x.get("description"),\n                    full_text_url="https://archive.org/metadata/" + ident if ident else "")
         except Exception:
             pass
 
