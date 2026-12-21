@@ -32,6 +32,75 @@ def _word_count(value):
     return len((value or "").split())
 
 
+
+def _web_discovery_sources(topic, scope, selected, limit):
+    """Discover newspapers, books and recorded talks through public indexes."""
+    import requests
+    results = []
+    session = requests.Session()
+    session.headers.update({"User-Agent": "ResearchAssistant/1.0"})
+    query = (topic + " " + scope).strip()
+
+    def add(item, kind, url, authors="", year="", venue="", abstract=""):
+        if item and url:
+            results.append({"title": str(item), "url": str(url), "doi": "",
+                "authors": str(authors or "Author not listed"), "year": str(year or ""),
+                "venue": str(venue or ""), "abstract": str(abstract or "")[:1800],
+                "source_type": kind, "full_text_url": ""})
+
+    if "Newspapers & magazines (India and international)" in selected:
+        try:
+            data = session.get("https://api.gdeltproject.org/api/v2/doc/doc",
+                params={"query": query, "mode": "ArtList", "format": "json",
+                        "maxrecords": min(max(int(limit), 5), 50), "sort": "HybridRel"},
+                timeout=25).json()
+            for x in data.get("articles", []):
+                add(x.get("title"), "Newspaper / magazine article", x.get("url"),
+                    x.get("authors"), (x.get("seendate") or "")[:4],
+                    x.get("domain") or x.get("sourceCountry"))
+        except Exception:
+            pass
+
+    if "Books (Google Books and Internet Archive)" in selected:
+        try:
+            data = session.get("https://www.googleapis.com/books/v1/volumes",
+                params={"q": query, "maxResults": min(int(limit), 40)}, timeout=25).json()
+            for x in data.get("items", []):
+                v = x.get("volumeInfo", {})
+                add(v.get("title"), "Book", v.get("infoLink") or x.get("selfLink"),
+                    ", ".join(v.get("authors", [])), (v.get("publishedDate") or "")[:4],
+                    v.get("publisher"), v.get("description"))
+        except Exception:
+            pass
+        try:
+            data = session.get("https://archive.org/advancedsearch.php",
+                params={"q": f"({query}) AND mediatype:texts",
+                        "fl[]": ["identifier", "title", "creator", "year", "description"],
+                        "rows": min(int(limit), 50), "output": "json"}, timeout=25).json()
+            for x in data.get("response", {}).get("docs", []):
+                ident = x.get("identifier", "")
+                add(x.get("title"), "Digitised book / publication",
+                    "https://archive.org/details/" + ident if ident else "",
+                    x.get("creator"), x.get("year"), abstract=x.get("description"))
+        except Exception:
+            pass
+
+    if "Lectures, talks and recorded presentations" in selected:
+        try:
+            data = session.get("https://archive.org/advancedsearch.php",
+                params={"q": f"({query}) AND mediatype:audio",
+                        "fl[]": ["identifier", "title", "creator", "year", "description"],
+                        "rows": min(int(limit), 40), "output": "json"}, timeout=25).json()
+            for x in data.get("response", {}).get("docs", []):
+                ident = x.get("identifier", "")
+                add(x.get("title"), "Lecture / recorded talk",
+                    "https://archive.org/details/" + ident if ident else "",
+                    x.get("creator"), x.get("year"), abstract=x.get("description"))
+        except Exception:
+            pass
+    return results
+
+
 def _references(records, style):
     output = []
     for i, r in enumerate(records, 1):
@@ -75,7 +144,13 @@ def render_article_studio(searchers, deduplicate, get_secret, save_project):
             custom_words = st.number_input("Custom word target, 0 uses selected size", min_value=0, max_value=30000, value=int(old_config.get("custom_words", 0)), step=100)
             source_limit = st.slider("Fresh search results per database", 5, 40, 20)
         scope = st.text_input("Period or geographical scope", value=old_config.get("scope", ""))
-        databases = st.multiselect("Fresh research databases", list(searchers.keys()), default=list(searchers.keys()))
+        databases = st.multiselect("Academic research databases", list(searchers.keys()), default=list(searchers.keys()))
+        additional_sources = st.multiselect(
+            "Newspapers, magazines, books and lectures",
+            ["Newspapers & magazines (India and international)", "Books (Google Books and Internet Archive)", "Lectures, talks and recorded presentations"],
+            default=["Newspapers & magazines (India and international)", "Books (Google Books and Internet Archive)", "Lectures, talks and recorded presentations"],
+            help="These services discover records and links. A catalogue listing or news index is not proof that the full source was read."
+        )
         submitted = st.form_submit_button("Prepare article", type="primary")
 
     if submitted:
@@ -111,7 +186,10 @@ def render_article_studio(searchers, deduplicate, get_secret, save_project):
                     outcomes[name] = "Retrieved " + str(count) + " records"
                 except Exception as exc:
                     outcomes[name] = "Search error: " + str(exc)[:180]
-            records = deduplicate(found)
+            extra = _web_discovery_sources(topic.strip(), scope.strip(), additional_sources, int(source_limit)) if additional_sources else []
+            found.extend(extra)
+            outcomes["Newspapers / magazines / books / lectures"] = "Retrieved " + str(len(extra)) + " records"
+            records = _unique(deduplicate(found))
             st.session_state["article_fresh_search_outcomes"] = outcomes
         if not records:
             st.error("No source records were found. Search in another tab or broaden the fresh-search topic.")
@@ -144,7 +222,7 @@ def render_article_studio(searchers, deduplicate, get_secret, save_project):
     st.write("**Sources:** " + str(len(records)) + " · **Target:** about " + format(target, ",") + " words")
     if config["mode"].startswith("Conduct fresh"):
         st.json(st.session_state.get("article_fresh_search_outcomes", {}))
-    st.caption("A retrieved catalogue record does not prove that its full text has been examined.")
+    st.caption("A retrieved catalogue record does not prove that its full text has been examined. News discovery searches global coverage, while book and lecture discovery uses public catalogues and archives; access and geographic coverage vary.")
 
     if st.button("Create article structure", type="secondary"):
         prompt = f"""
@@ -190,7 +268,7 @@ Do not imply that abstracts or catalogue records are full-text reading. Do not c
             item = pending[0]
             heading = item.get("heading", "Article section")
             prompt = f"""
-Write a complete, developed section titled "{heading}" for this article.
+Write a complete, developed section titled "{heading}" for this article. Examine relevant Indian and international newspapers, magazines, books, journals, research reports, articles and lectures represented in the source set; distinguish reporting, opinion and scholarly findings.
 TOPIC: {config['topic']}
 TITLE: {project.get('title', config['topic'])}
 LANGUAGE: {config['language']}
@@ -206,7 +284,7 @@ EXAMINED DOCUMENT EVIDENCE:
 {evidence}
 WRITING STANDARD:
 {DESCRIPTIVE_RESEARCH_STYLE}
-Write connected explanatory prose with meaningful subheadings. Avoid thin descriptions, one-line answers and repetitive padding. Use [S1], [S2] markers only where the selected source genuinely supports the claim. Never invent facts, quotations, authors, page numbers, DOI values or references. Do not imply full-text reading when only metadata or an abstract is available. Identify evidence gaps honestly.
+Write connected explanatory prose with meaningful subheadings. Examine relevant Indian and international newspapers, magazines, books, peer-reviewed journals, research reports, articles and lectures represented in the sources. Compare contemporary reporting with scholarly analysis; distinguish news, opinion, memoir, lecture and peer-reviewed findings. Avoid thin descriptions, one-line answers and repetitive padding. Use [S1], [S2] markers only where the selected source genuinely supports the claim. Never invent facts, quotations, authors, page numbers, DOI values or references. Do not imply full-text reading when only metadata or an abstract is available. Identify evidence gaps honestly.
 Return only the section text.
 """
             try:
